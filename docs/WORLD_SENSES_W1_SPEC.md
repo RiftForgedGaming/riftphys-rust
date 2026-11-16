@@ -1,0 +1,232 @@
+# World senses W1: contact force, slip and centre of pressure
+
+Status: **r2, accepted 2026-11-16 by the RiftPhys Reviewer; the criteria are fixed.** r1's 8
+findings and their resolutions are in §6. After acceptance, one text addition was made at the
+Reviewer's request: T5's outcome rule keeps "heavy" unavailable if T5 fails. Nothing is built yet.
+
+Source: argref Specs/Grounded_World_Narration_Spec.md §3.1, verified by the Designer 2026-11-16
+(decision 6, "send all, W1 first"), relayed by URIEL Orchestration. The narrator may say a word
+only when a measured predicate gates it. W1 unlocks grip, push, heavy and slip, and gives the
+data for hit and slam.
+
+## 1. Today (eee2217)
+
+**Normal impulse.** `Contact` (world.rs:148) holds the normal impulse only: `acc_jn`, written
+back at solver.rs:1268-1270. That value includes:
+- the warm start;
+- the iterations;
+- the shock-propagation pass (solver.rs:964-993);
+- restitution;
+- the time-of-impact (TOI) rows.
+
+It does not include the position projection.
+
+**The shock pass.** It freezes the lower body of each pair. Its jn on a light body under a heavy
+one is "far larger than a solve with real masses gives", as the comment above solver.rs:920 says.
+That is why the warm-start cache stores impulses from before it.
+
+**Friction.** It is solved in two places, and neither is reported:
+- per contact, in `acc_jt` ([t1, t2] on the constraint's tangent basis);
+- per patch for patch-friction pairs, in `patch_acc` ([t1, t2, torsion]).
+
+For patches, friction is applied once, at the unweighted centroid of the points (solver.rs:602).
+
+**Other gaps.**
+- `World::normal_force` always returns 0, because `last_normal_impulse` is only ever zeroed
+  (world.rs:611, 705, 813).
+- The URIEL protocol (v0.2) carries no contact data. argref's E2 encoder reads
+  `last_frame_contacts` in process.
+
+**Sign convention,** kept for every new field: the normal points from A to B. A reported impulse
+is the impulse on B; A receives its negative (`apply_contact_impulse`, solver.rs:455).
+
+## 2. Changes
+
+**W1.1, new `Contact` fields.** Every value is per step, in world frame, on B.
+- `impulse` keeps its present meaning: the total normal impulse applied, shock pass included.
+  This keeps code pinned at eee2217 and FFI v1 `RPhysContactEvent` (ffi lib.rs:1863) unchanged.
+- `shock_impulse: f32`: the shock pass's change to this contact's jn (new − old, solver.rs:991).
+  It can be negative.
+- `Contact::normal_impulse()`, a method returning `(impulse − shock_impulse).max(0)`: the
+  physical normal impulse. It covers iterations plus restitution and the TOI rows, which are
+  real impulses. This is what every force reading uses: `normal_force`, `contact_force` and the
+  protocol's `fn`.
+- `tangent_impulse: Vec3`:
+  - non-patch contacts: `t1 * acc_jt[2i] + t2 * acc_jt[2i+1]` after the iterations. Friction
+    changes only in the warm start and the iterations; the shock, restitution and TOI passes
+    are normal-only. Compliant contacts report the same way.
+  - patch points: see W1.2.
+- `slip: Vec3`: the tangential part of B's velocity relative to A at the contact. It is taken at
+  the start-of-step geometry (`ra`, `rb`) with the velocities as they stand after the iterations,
+  before the shock pass, restitution and the position projection. That is the slip the friction
+  row last solved against, as T3 checks it.
+  - Patch points report the patch's slip at its centroid.
+- `sliding: bool`: the friction clamp is active, |jt| ≥ μ_dyn(slip)·jn_iter·(1 − 1e-4), where
+  jn_iter is jn after the iterations. Patch points report the patch's clamp state.
+
+**W1.2, patch friction.**
+- The patch's sliding impulse is split **equally** over its points. Since Σ(pᵢ − c) = 0, the
+  points' forces then reproduce the force and moment the solver actually applied at the
+  centroid. Splitting by jn share would move the line of action to the jn-weighted centre and
+  misstate the moment whenever the load is uneven.
+- Per-point patch friction is an attribution, not a measurement (§3).
+- Torsion goes in a new `World::last_frame_patches: Vec<PatchReport>`, with fields
+  `{ a_collider, b_collider, centroid, normal, tangent_impulse, torsion_impulse, slip, sliding }`.
+  `torsion_impulse` is in N·m·s about the normal, on B.
+- Patch friction is opt-in. It is off for every default pair, the biped's Rubber–Concrete
+  included.
+
+**W1.3, force readings.**
+- `last_normal_impulse[body]` is written at write-back as the sum of `normal_impulse()` over
+  every contact the body is on, as A or as B. `normal_force(body, dt)` is that sum divided by dt.
+- New `World::contact_force(body, dt) -> Vec3`: the net contact force on the body,
+  Σ (n·jn_phys + t) / dt, signed for that body.
+- Both are reporting only.
+
+**W1.4, URIEL protocol v0.3 (additive).**
+- New optional field `sample.ents[].contacts`. It has one entry per (sensing body, counterpart
+  body) pair that touched during the tick:
+  ```json
+  {"body": "foot_l", "with": {"eid": 0, "body": "ground"},
+   "fn": 392.1, "fn_peak": 398.0, "ft": [0.4, 0.0, -1.2],
+   "slip": [0.0, 0.0, 0.001], "sliding": false,
+   "cop": [0.12, 0.0, 0.05], "pair": ["Rubber", "Concrete"], "n": 4}
+  ```
+- Contacts between two bodies of the same entity are left out: foot on foot, hand on thigh.
+- **Over a control tick:**
+  - `fn` and `ft` are means over the tick's physics steps, Σ impulse / tick duration, using
+    `normal_impulse()`.
+  - `fn_peak` is the largest single-step normal force in the tick, so a one-step landing isn't
+    averaged away.
+  - `cop` is the mean of the contact points weighted by `normal_impulse()` over all the tick's
+    steps, or null if the total is 0.
+  - `slip` and `sliding` come from the most-loaded contact of the pair in the tick's last step.
+  - `n` counts the contacts with `normal_impulse()` > 0 in the last step. Speculative contacts
+    carry 0 and don't count.
+- **`with`** names the counterpart:
+  - `eid` is its entity id, or null for static scenery and terrain;
+  - `body` is its name within that entity, or the scenario's name for scenery ("ground").
+- **Declaring sensing bodies:** kinds list them in `meta.kinds[].sensors` with `type: "contact"`
+  and `bodies: [names]`.
+- **Where it's computed:** in riftphys-uriel, from public `World` state. Nothing in the core
+  depends on the protocol.
+- **Version:** `PROTOCOL_VERSION` becomes "0.3". v0.2 readers ignore the field.
+  docs/URIEL_PROTOCOL.md gets a v0.3 section.
+
+**Not changed:** FFI v1 and ABI 1. The new fields join the ABI v2 contact record in
+RIFTENGINE_BACKEND_SPEC section F.
+
+## 3. Limits (stated, not fixed)
+
+- **The position projection's share** of contact load is not reported. On jointed bodies it
+  isn't split, so it turns into velocity (step.rs:322-327).
+  - At rest it appears small: argref `walk_g0` measures 785.2 N of summed normal force against
+    784.8 N of weight on the guided biped stand.
+  - Under impacts it may not be small. N4 reports it.
+- **The shock pass's share** is reported separately (`shock_impulse`) and left out of every force
+  reading. It is a stacking aid, not a force a real solve gives.
+- **Patch friction per point** is an equal split of one centroid impulse. It is right in sum
+  (force and moment) and an attribution per point.
+- **Points are manifold points, not a pressure field.** A box face gives at most 4 points, its
+  clipped corners. The CoP is exact for the solve's resultant force and moment, not a pressure
+  distribution.
+- **The Baumgarte depth bias** is in the normal impulse. At rest it is small but not zero.
+- **Slip** is the friction row's relative velocity at the start-of-step geometry after the
+  iterations. It is not the end-of-step velocity, which on a jointed body includes the
+  projection's correction. "Slip" words should gate on `sliding` plus a speed.
+- **`fn` is a tick mean.** Impact words read `fn_peak`, which is still a whole-step mean at 240 Hz
+  (4.2 ms). Shorter peaks are not resolved.
+
+## 4. Criteria (fixed before the build)
+
+Every run is single-core, as usual. Tolerances are relative to the analytic value unless stated.
+
+- **N1 neutrality:**
+  - every A5 golden hash (RIFTENGINE_BACKEND_SPEC §6, A5) is unchanged;
+  - URIEL 31/31 is unchanged;
+  - the biped stand, arm and drone step hashes are identical before and after.
+  - Contacts are not hashed and none of the new values feeds the simulation, so any change means
+    simulated state moved, and that is a fail.
+  - `Contact` derives only Copy, Clone and Debug (no Hash, Ord or Eq used in any ordering). FFI v1
+    builds its event from named fields and ignores the new ones. Both are checked at build.
+- **T1 kinetic:** a 1 kg box slides on a static plane, Concrete on Concrete, starting at 2 m/s, at
+  240 Hz. While it slides:
+  - |Σ ft| = μ_dyn(slip)·Σ jn_iter / dt within 1%, using the jn the clamp saw;
+  - the force direction opposes the slip, cos ≤ −0.999;
+  - `sliding` is true.
+- **T2 static:** a box rests on a plane tilted to 0.8·atan(μ_s), measured after 1 s.
+  - Σ ft = m g sin θ within 1%;
+  - Σ fn = m g cos θ within 1%;
+  - |slip| < 1e-3 m/s;
+  - `sliding` is false.
+- **T3 Coulomb:** in T1, T2, T5 and the biped stand, every non-patch contact has
+  |jt| ≤ μ_dyn(slip)·jn_iter·(1 + 1e-5) + 1e-6 N·s.
+- **T4 patch:** the T1 box with patch friction on.
+  - The points' tangent impulses sum to the `PatchReport` impulse within 1e-6 relative.
+  - `torsion_impulse` equals `patch_acc[3k+2]` bit for bit.
+  - Σ over the points of (pᵢ − x) × tᵢ, plus torsion·n, equals (c − x) × T plus torsion·n within
+    1e-6. This is checked both about the centroid and about the body's COM, x.
+  - The same scene with a spin of 3 rad/s reports torsion opposing the spin.
+- **T5 heavy on light:** a 1000 kg box rests on a 1 kg box on the ground, read after 1 s.
+  - The interface `fn` = 1000·g within 1%.
+  - The ground contacts' Σ `fn` = 1001·g within 1%.
+  - `shock_impulse` is reported, and N4 reports the projection's share.
+  - If T5 fails on `normal_impulse()`, the result is reported as a finding against the solver
+    (what a real-mass solve gives under a heavy load). Neither the reading nor the tolerance is
+    changed to pass.
+  - Until that finding is resolved, the narrator's "heavy" word stays unavailable, not merely
+    flagged. A word gated on a reading known to be off by more than 1% in the case it exists for
+    must not ship. URIEL Orchestration is told with the sha.
+- **T6 rolling:** a sphere rolls without slipping, at 5 m/s and ω = v/r, on Concrete.
+  - |slip| < 1e-3 m/s and `sliding` is false over 1 s.
+  - The same sphere launched spinning backwards reports `sliding` true until it rolls.
+- **F1 force readings:**
+  - `normal_force(body, dt)·dt` equals Σ `normal_impulse()` over that body's contacts bit for bit,
+    in T1, T2, T5 and the biped stand;
+  - in the guided stand, the two feet sum to within 0.5% of body weight;
+  - `contact_force` equals Σ (n·jn_phys + t) / dt, signed per side.
+- **N4 shares (reported, not gated):** in the biped stand, T1's drop onto the plane and T5, report:
+  - Σ fn / (m g), the reported weight share;
+  - Σ `shock_impulse` / Σ `impulse`.
+- **P1 protocol:**
+  - v0.2 sample lines still parse under v0.3;
+  - v0.3 lines round-trip through serde exactly;
+  - argref's `tools/riftphys_to_jsonl.py` passes its test on a v0.3 sample file. argref runs
+    that test; I send the file.
+- **P2 tick aggregation:** in a biped episode with one push:
+  - each entry's `fn`, `fn_peak`, `ft`, `cop` and `n` equal a manual computation over the tick's
+    4 physics steps, within 1e-6 relative;
+  - `cop` lies inside the sole's footprint whenever `fn` > 0;
+  - a foot touching the other foot gets its own entry and never changes the ground entry's
+    `pair`.
+- **Cost:** reported, not gated. Biped step time with the contacts block on and off.
+
+## 5. Order
+
+1. The Reviewer reviews r2.
+2. W1.1–W1.3 build in the same batch as RIFTENGINE_BACKEND_SPEC C1–C5, under the shared A5 run.
+   N1 runs once for both.
+3. W1.4 and P1–P2 come after, in riftphys-uriel.
+4. The sha and the final field names go to URIEL Orchestration for argref's pin. argref's
+   contact readers should switch from `impulse` to `normal_impulse()` at that pin. Commit and
+   push wait for the Designer's word.
+5. Heavy builds are announced to the RiftEngine Orchestrator first. None after 23:00.
+
+## 6. r1 review (RiftPhys Reviewer, 2026-11-16) and resolutions
+
+1. **HIGH: the jn-share patch split misstated the applied moment.** Now an equal split. T4 checks
+   force and moment. §3 calls per-point patch friction an attribution.
+2. **HIGH: the reported jn included the non-physical shock pass.** `impulse` keeps its old
+   meaning for compatibility. `shock_impulse` and `normal_impulse()` were added, and every force
+   reading uses the latter. T5 was added. T1 and T3 use the jn the clamp saw.
+3. **MEDIUM: slip mixed start-of-step geometry with end-of-step velocity,** and showed the
+   projection as jitter. Slip is now the friction row's post-iteration relative velocity at the
+   start-of-step geometry. `sliding` was added. T6 was added, and T1 and T2 check `sliding`.
+4. **MEDIUM: tick means hid impacts.** `fn_peak` was added and P2 checks it.
+5. **MEDIUM: one entry per body mixed counterparts.** Now one entry per (body, counterpart), with
+   `with` naming the counterpart and same-entity contacts left out. P2 checks it.
+6. **LOW: `n` counted speculative contacts.** It now counts `normal_impulse()` > 0.
+7. **LOW: §3 was missing limits.** It now covers the patch attribution, the shock share, the slip
+   definition, and the mean against the peak.
+8. **LOW: N1's assumptions.** The derives and the FFI v1 conversion were checked and stated
+   (Contact: Copy, Clone, Debug only; FFI v1 maps named fields).
