@@ -386,6 +386,38 @@ def fit_all(c, doc, hz, integrator, evals, out):
     print("wrote", out)
 
 
+CONFIRM_JUMPS = [4, 5, 25, 26, 27, 28]
+
+
+def confirm(c, doc, fits_path, out):
+    """The confirming run (week-start 2026-11-16, approved by the Designer): the jumps P4 never
+    fitted or scored, replayed with the fit's 22-jump in-sample parameters frozen, at the fit's
+    rate and integrator, main and sensitivity lines."""
+    fits = json.load(open(fits_path))
+    s = fits["in_sample"]
+    hz, ig = fits["hz"], fits["integrator"]
+    c.set_params(s["stiffness"], s["damping"], s["mu"], hz, ig)
+    print(f"confirming run: {ig} {hz} Hz, frozen in-sample fit from {fits_path}: "
+          f"k {s['stiffness']} d {s['damping']} mu {s['mu']}")
+    rows = []
+    for j in CONFIRM_JUMPS:
+        tr = doc["trajectories"][j]
+        assert tr["index"] == j and not tr["paper"]
+        vals = {}
+        for line in ("main", "sensitivity"):
+            try:
+                sim, _, _ = replay(c, tr, tr["start"], hz, ig, line)
+                v = loss(sim, tr["x"])
+                vals[line] = v if math.isfinite(v) else 1e6
+            except Exception:
+                vals[line] = 1e6
+        print(f"  traj {j:2d}: main {vals['main']:8.2f}  sensitivity {vals['sensitivity']:8.2f}")
+        rows.append({"jump": j, **vals})
+    json.dump({"engine": f"mujoco {mujoco.__version__}", "integrator": ig, "hz": hz, "params_from": fits_path,
+               "params": s, "jumps": rows}, open(out, "w"), indent=1)
+    print(f"wrote {out}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--xml", required=True)
@@ -400,6 +432,8 @@ def main():
     ap.add_argument("--mu", type=float, default=0.43)
     ap.add_argument("--evals", type=int, default=200)
     ap.add_argument("--out", default="mujoco_cassie_fit.json")
+    ap.add_argument("--confirm", default=None,
+                    help="a fit JSON: replay the confirming jumps with its in-sample fit frozen, writing --out")
     a = ap.parse_args()
     doc = json.load(open(a.starts))
     c = Cassie(a.xml)
@@ -412,6 +446,8 @@ def main():
                   f"{mean_loss(c, doc, paper, a.k, a.d, a.mu, a.hz, a.integrator, line):.2f}")
     if a.fit:
         fit_all(c, doc, a.hz, a.integrator, a.evals, a.out)
+    if a.confirm:
+        confirm(c, doc, a.confirm, a.out)
 
 
 if __name__ == "__main__":

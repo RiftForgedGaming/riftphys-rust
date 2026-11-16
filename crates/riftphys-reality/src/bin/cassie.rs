@@ -873,6 +873,33 @@ fn cross(fits: &str, hz: f64, out: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The confirming run (week-start 2026-11-16, approved by the Designer): the jumps P4 never fitted
+/// or scored (trajectories 04, 05 and 25-28; 24 has no impact in its window), replayed with the
+/// 22-jump in-sample fit from `fits` frozen, main and sensitivity lines, at `hz` and (8, 6).
+const CONFIRM_JUMPS: [usize; 6] = [4, 5, 25, 26, 27, 28];
+
+fn confirm(fits: &str, hz: f64, out: &str) -> Result<(), String> {
+    let urdf = cassie::load_urdf()?;
+    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(fits).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let s = &doc["in_sample"];
+    let p = Params { k: s["k"].as_f64().ok_or("no in_sample k")? as f32, d: s["d"].as_f64().ok_or("no in_sample d")? as f32, mu: s["mu"].as_f64().ok_or("no in_sample mu")? as f32, ..Params::default() };
+    println!("confirming run: {} Hz, iterations {:?}, frozen in-sample fit from {}: k {} d {} mu {}", hz, p.iters, fits, p.k, p.d, p.mu);
+    let mut rows = Vec::new();
+    for &j in CONFIRM_JUMPS.iter() {
+        assert!(!PAPER_JUMPS.contains(&j));
+        let t = cassie::load_traj(&cassie::data_dir(), j)?;
+        let main = cassie::replay(&urdf, &t, &p, hz, cassie::Line::Main)?;
+        let sens = cassie::replay(&urdf, &t, &p, hz, cassie::Line::Sensitivity)?;
+        let (lm, ls) = (cassie::loss(&main.states, &t.x), cassie::loss(&sens.states, &t.x));
+        println!("  traj {:2}: main {:8.2}  sensitivity {:8.2}  first contact {}", j, lm, ls, main.first_contact.map_or("none".to_string(), |f| format!("{:.1} ms", f * 1e3)));
+        rows.push(serde_json::json!({ "jump": j, "main": lm, "sensitivity": ls, "first_contact_ms": main.first_contact.map(|f| f * 1e3) }));
+    }
+    std::fs::write(out, serde_json::to_string_pretty(&serde_json::json!({ "hz": hz, "iterations": [p.iters.0, p.iters.1], "params_from": fits,
+        "params": { "k": p.k, "d": p.d, "mu": p.mu }, "jumps": rows })).unwrap()).map_err(|e| e.to_string())?;
+    println!("wrote {}", out);
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let r = match args.get(1).map(String::as_str) {
@@ -885,6 +912,7 @@ fn main() {
         Some("--cost") => cost(),
         Some("--cross") => match (args.get(2), args.get(3).and_then(|a| a.parse().ok()), args.get(4)) { (Some(f), Some(hz), Some(o)) => cross(f, hz, o), _ => Err("usage: --cross fits.json hz out.json".into()) },
         Some("--p5") => p5(&args.get(2).cloned().unwrap_or_default()),
+        Some("--confirm") => match (args.get(2), args.get(3).and_then(|a| a.parse().ok()), args.get(4)) { (Some(f), Some(hz), Some(o)) => confirm(f, hz, o), _ => Err("usage: --confirm fits.json hz out.json".into()) },
         Some("--rod-stretch") => rod_stretch(),
         Some("--split") => split(),
         Some("--position-pass") => position_pass(args.get(2).and_then(|a| a.parse().ok()).unwrap_or(240.0), args.get(3).and_then(|a| a.parse().ok()).unwrap_or(4), args.get(4).map(String::as_str) == Some("links")),

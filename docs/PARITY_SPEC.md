@@ -1790,6 +1790,57 @@ Each change made the engine more correct and needed more convergence, until W4h 
 - **Leftovers (report-only, after this):** the fitted-parameter component runs, and (8, 6)
   against 320 for the rod's stretch and the joint residuals.
 
+### 3.4n The confirming run on unused jumps (2026-11-16)
+
+**Registration.** The criteria were set in the week-start of 2026-11-16, before any run, and are
+filed by the SR&ED Bookkeeper (`Books/sred_handoffs/RiftPhys_weekstart_2026-11-16.md`). The
+Designer approved the run as registered ("Approved.").
+- **Data:** the 6 public trajectories that P4's fits, folds, held-out losses and the W4f–W4h
+  diagnosis never used:
+  - 04 and 05 (logs 12 and 13, 2021-01-27), which the paper left out without saying why;
+  - 25–28 (2021-02-26), a third recording day.
+  - Trajectory 24 is excluded: it has no impact in its window.
+  - All 7 had been touched before only by data checks (the kinematics round trip, the rate lag,
+    torque peaks), never by a dynamics loss.
+- **Engine:** eee2217's, unchanged: run from a worktree at a5b2660, whose engine is eee2217's. 240 Hz
+  at (8, 6), with P4's starts, windows and loss.
+- **Parameters:** each engine's 22-jump in-sample fit, frozen, with no refit.
+  - RiftPhys: k 356887 N/m, d 0, μ 0.374 (`riftphys_240hz.json`, the 61a5db0 fit).
+  - MuJoCo Euler: k 1253.5, d 240.6, μ 0.471 (`mujoco_euler_240hz.json`).
+- **Reference:** MuJoCo at 240 Hz. RK4 diverges at that rate (3.4f), so Euler is the stable one.
+- **Pass:** the mean difference RiftPhys − MuJoCo is at most 2 SE, with the SE from a paired
+  bootstrap over the 6 jumps (10,000 resamples, seed 1, as `cassie_pair.py`). The result is
+  reported either way.
+- **Tools:**
+  - `riftphys-cassie --confirm FITS 240 OUT`;
+  - `mujoco_cassie.py --confirm FITS --out OUT`;
+  - `tools/parity/cassie_confirm_pair.py`.
+  - Outputs are in `riftphys-parity-data/cassie_results/confirm_2026-11-16/`.
+
+**Result: met, and better.**
+
+| line | RiftPhys mean | MuJoCo Euler mean | difference (SE; 95%) | verdict |
+|---|---|---|---|---|
+| main | 43.66 | 84.73 | **−41.07 (13.51; [−68.09, −16.55])** | no worse, and better |
+| sensitivity | 43.67 | 84.73 | −41.06 (13.50) | no worse, and better |
+
+- **Per jump** (main line, RiftPhys / MuJoCo):
+  - 04: 61.45 / 95.72
+  - 05: 42.99 / 62.47
+  - 25: 30.52 / 49.84
+  - 26: 68.23 / 139.75
+  - 27: 31.70 / 130.17
+  - 28: 27.05 / 30.44
+- RiftPhys is lower on all 6.
+- **By day:** Jan 27 (04, 05) −26.87; Feb 26 (25–28) −48.17. The Feb 26 jumps are a cross-day
+  check, since neither engine's fit saw that day.
+- **Limits, as registered:**
+  - n = 6, so the SE is wide and "no worse" is weak evidence alone. "Better" holds here even at
+    2 SE.
+  - RiftPhys's mean on the 6 (43.7) sits above its 22-jump held-out mean (28.90). MuJoCo's
+    (84.7) sits above its own 48.14 too, so the new jumps are harder for both engines, more so
+    for MuJoCo.
+
 ### 3.4c Sphere–triangle contact behind the plane (open; owner RiftPhys Orchestration; after W4)
 
 Opened 2026-11-10 at the Reviewer's request, from the inside-box fix's review. Built after W4
@@ -1811,7 +1862,63 @@ golden shows the seam never takes a sphere centre behind a triangle.
   against a single triangle and a two-triangle quad, in both argument orders; the same for a
   capsule; terrain and seam goldens.
 
-### 3.5 W5: lever-arm conditioning (P5, only if shown)
+**Design r1 (2026-11-16, for review before building; the prerequisite of RIFTENGINE_BACKEND_SPEC
+C6).**
+- **1. The convention, settled for A → B.**
+  - `collide_shapes` documents A → B, and box–triangle follows it (box → terrain).
+  - The world passes terrain contacts to the solver unflipped (step.rs, `cull_and_orient_contacts`
+    skips `TERRAIN_CI`). The solver applies −n j to A, so it reads every terrain normal as A → B.
+  - `collide_sphere_triangle` returns the normal from the triangle to the sphere, which is B → A
+    for `(Sphere, Triangle)`. Capsules inherit it.
+  - So a sphere or capsule on terrain is pushed toward the terrain today. A test confirms that
+    before any change (C0 below); if it doesn't, this section is rewritten.
+  - **Fix:** sphere–triangle returns −(centre − closest)/|·|, sphere → triangle. The
+    `(Triangle, Sphere)` and capsule branches keep their `flip_manifold`, so all four argument
+    orders come out A → B.
+- **2. Heightfields: one-sided, by the winding.**
+  - Both of a cell's triangles wind with +y normals (heightfield.rs: (v01 − v00) × (v10 − v00)
+    and (v01 − v10) × (v11 − v10)), so "up" is the outside. A test asserts this for every cell
+    of a random field.
+  - With s = (centre − a) · n_face, the rules are:
+    - s ≥ 0 (in front): today's closest-point rule (face, edge or vertex), with the A → B fix.
+      Penetration is r + contact_dist − distance.
+    - s < 0, the centre's projection inside the face, and −s ≤ r + contact_dist: penetrating.
+      The normal is −n_face (sphere → terrain), at the projected point, and the penetration is
+      r + contact_dist + (−s).
+    - s < 0 otherwise (projection outside the face, or deeper than r + contact_dist): no contact
+      from this triangle. A neighbouring triangle whose face lies under the centre supplies it,
+      or the body has passed through thin terrain and isn't pulled back.
+  - Capsules: the same rule at each of the three sample points (top, bottom, middle), keeping the
+    deepest, as today.
+- **3. Meshes (`TriMeshEnvironment`, C6): two-sided, by the side the centre is on.**
+  - The narrowphase runs on start-of-step poses, so the current side is the start-of-step side.
+  - `TriMeshEnvironment::query_aabb` orients each triangle it returns so its normal faces the
+    query box's centre: it swaps b and c if (centre − a) · n < 0. Every one-sided narrowphase
+    (sphere, capsule, box) then behaves two-sided with no flag on `EnvCollider`.
+  - This is Bullet's two-sided behaviour. A centre that crosses a mesh's plane within a step is
+    then on the far side and is pushed out that way, as in Bullet. That goes under A3's known
+    differences only if a trace shows a difference.
+- **4. Box–triangle** is unchanged: already one-sided by the winding and A → B. It is two-sided on
+  meshes through 3's orientation.
+- **Criteria, fixed before the build:**
+  - **C0, before any change:** a 0.1 m sphere dropped 0.5 m onto a flat 4 × 4 heightfield
+    reports its contact normal and where it ends after 1 s. Expected today: the normal points
+    up, which is B → A, and the sphere sinks. If it doesn't, stop and rewrite 1.
+  - **Depth series:** r/2, r, 2r, 20r behind, and 1 mm in front, against a single triangle and a
+    two-triangle quad, in both argument orders, for a sphere and a capsule.
+    - In front and up to r + contact_dist behind: one contact, normal A → B along −n_face
+      (+n_face for the swapped order), penetration as stated, within 1e-5.
+    - 20r behind: no contact.
+  - **Landing:** a 0.1 m sphere and a capsule (r 0.3, hh 0.6) dropped at 10 m/s and 20 m/s onto
+    a heightfield (60 Hz and 120 Hz) end above the surface and come to rest on it within 2 s. A
+    capsule with intents walks 5 m over a sloped field without sinking more than the slop.
+  - **Meshes:** the same depth series from both sides of a single mesh triangle gives mirrored
+    contacts.
+  - **Goldens (A5):** every golden hash unchanged, the seam's SHA-256 included.
+    - If the seam's workpiece has sphere–triangle contacts in front, the convention fix changes
+      them. Then the seam hash moves, and the report says which contacts and why. That isn't
+      called neutral.
+    - The heightfield hash is recorded after the fix as a new golden. There is none today.: lever-arm conditioning (P5, only if shown)
 
 **Update 2026-11-07:** see JOINT_CONDITIONING_SPEC.
 - Most of this was a stale-measurement bug, fixed as its item C1.
