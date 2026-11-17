@@ -300,10 +300,61 @@ One `GameWorld` per RiftEngine tile world, created with `parallel = false`,
   - C1: the 105-brick pyramid and the 240 Hz pile, with `parallel` true and false, are
     bit-identical, release against release and debug against debug (the pile's open
     debug/release difference, 3.9, isn't a C1 failure);
+    - **Addition (2026-11-16, the Reviewer):** a 12 × 12 grid of separate bricks with a ball
+      dropped on each. The pyramid's contacts chain, so its widest batch is 14 and it never
+      reaches the parallel solve; the grid's widest batch is 144.
   - once under `+crt-static`, the golden hashes are unchanged.
 - **A6. Build:** the /MT link succeeds with the listed libraries; no `target-cpu=native`; the
   Linux `.a` builds and its tests pass; a deliberate panic in a test entry returns
   `RPHYS_ERR_PANIC` and poisons only that world.
+- **Amendment 1 (2026-11-16, after a fail; accepted by the Reviewer): the parabola checks in
+  A2.**
+  - **The fail:** A2's central-force parabola measured 1.18e-5 relative from a 20 m start
+    (against the 1 s displacement). The path is bit-identical to world gravity of g + F/m, and
+    world gravity gives the same 1.18e-5 there (7.4e-7 from 10 m), so the error is f32
+    accumulation of the position, not C4.
+  - **The gate, for both the local-gravity and central-force parabolas:** bit-identity with
+    world gravity of the same total acceleration, plus a derived guard
+    |err| ≤ steps × ulp(max |pos|).
+  - The relative error is reported, not gated, with each test's start height in its comment.
+  - "Relative" for a trajectory is against the 1 s displacement, not each step's own (confirmed
+    by the Reviewer).
+
+## 6a. The C1-C5 build, measured (2026-11-16, with W1.1-W1.3)
+
+**A5:** every item bit-identical before (a worktree at a5b2660, eee2217's engine) and after (the
+main tree). All release, single-core.
+- **Goldens:**
+  - `joint_bits` 439c64aa347f97fa / 7fce4ddf51c95ed4;
+  - `w6_jointed_bits` eec23adca1f947fd / 5e213f5f9b6fe2c6;
+  - `distance_bits` passes;
+  - W6 scene hashes 56a889bb6e73d42c, 75f5412b43fa9cc0, 1a15ce00411301fa, 90eac03965c85039,
+    a88414ba7682a6ed.
+- **Seam JSONL SHA-256:** line 98b5f2e1…, ring b1e4bbad….
+- **Cube tosses:** all 570 identical.
+- **URIEL library:** 31 of 31.
+- **Stepping probe, all nine configurations** (`ARGREF=1`): M1 b2af51831118f8ce, M1b
+  ad9dd895b179d9a3, M2 7efd64ab8f8e503e, seams dd517ea641e10ad8, 60eceaa33a9c88a5,
+  cad0d86486de7993, 012078b0d5fc85a7, e7775c5dfe848118, b804b8a6a3bf1ddd.
+- **World tests:** all 108 earlier world tests pass.
+- **C1:** parallel on and off bit-identical, at RAYON_NUM_THREADS 1 and 4:
+  - release: grid 9d9eb5fa0ff7a8da, pyramid a8ca66380300002c, pile 1a15ce00411301fa (equal to
+    W6's pile golden);
+  - debug: grid and pyramid the same; pile d3bdc0fa3f0257cf (3.9's open debug/release
+    difference).
+- **`+crt-static`:** see below.
+
+**A2 core parts:**
+- C2: the mask table, 1,696 cases (pairs, rays and sweeps, mask-0 included).
+- C3: a fall through a sensor is bit-identical to one with no sensor; events on every
+  overlapping step.
+- C4:
+  - the ceiling bounce mirrors the floor bounce (difference 0);
+  - the 3-box ceiling stack mirrors its floor within 1e-5;
+  - the parabolas under amendment 1.
+- C5: at 0.2, an approach at 0.25 m/s rebounds at 0.200; 0.15 m/s doesn't bounce; at the
+  default, 0.25 m/s doesn't.
+
 - **Reported, not gated, in v1:** the cost per step against Bullet on the A1/A3 scenes. Nothing in
   gameplay uses rigid bodies yet (the RiftEngine Orchestrator: the playable game doesn't link
   RiftPhysics). A cost gate goes to the Designer before anything does.

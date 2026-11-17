@@ -48,6 +48,12 @@ impl World {
     }
 
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max_dist: f32, ignore: Option<BodyId>) -> Option<RayHit> {
+        self.raycast_masked(origin, dir, max_dist, u32::MAX, ignore)
+    }
+
+    /// `raycast` with Bullet's filter (RIFTENGINE_BACKEND_SPEC C2): a collider is hit only if
+    /// `collider.group & mask != 0` and `collider.mask != 0`; environments likewise.
+    pub fn raycast_masked(&self, origin: Vec3, dir: Vec3, max_dist: f32, mask: u32, ignore: Option<BodyId>) -> Option<RayHit> {
         let max_d = max_dist.max(0.0);
         if max_d <= 0.0 { return None; }
 
@@ -62,6 +68,7 @@ impl World {
             if let Some(ig) = ignore {
                 if c.body == ig { continue; }
             }
+            if (c.group & mask) == 0 || c.mask == 0 { continue; }
             if let Some((t, p, n)) = ray_aabb(origin, dir, &c.aabb, max_d) {
                 match best {
                     None => best = Some((t, ci, p, n)),
@@ -79,7 +86,9 @@ impl World {
         let query_aabb = Aabb::new(origin.min(ray_end), origin.max(ray_end));
         let mut env_buffer = Vec::with_capacity(64);
 
-        for env in &self.environments {
+        for (ei, env) in self.environments.iter().enumerate() {
+            let (eg, em) = self.env_filter(ei);
+            if (eg & mask) == 0 || em == 0 { continue; }
             env.query_aabb(&query_aabb, &mut env_buffer);
         }
 
@@ -123,6 +132,21 @@ impl World {
         half_height: f32,
         ignore: Option<BodyId>,
     ) -> Option<SweepHit> {
+        self.sweep_capsule_masked(from, to, radius, half_height, u32::MAX, ignore)
+    }
+
+    /// `sweep_capsule` with Bullet's filter (C2), as `raycast_masked`.
+    pub fn sweep_capsule_masked(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        radius: f32,
+        half_height: f32,
+        mask: u32,
+        ignore: Option<BodyId>,
+    ) -> Option<SweepHit> {
+        let passes = |c: &super::world::Collider| (c.group & mask) != 0 && c.mask != 0;
+        let env_passes = |ei: usize| { let (eg, em) = self.env_filter(ei); (eg & mask) != 0 && em != 0 };
         let v = to - from;
         let dist_sq = v.length_squared();
         let cap_shape = Shape::Capsule { r: radius, hh: half_height };
@@ -135,6 +159,7 @@ impl World {
             if let Some(ig) = ignore {
                 if c.body == ig { continue; }
             }
+            if !passes(c) { continue; }
 
             let body_xf = c.world_pose(self.bodies.pose(c.body.0));
             if let Some(manifold) = riftphys_collision::narrowphase::collide_shapes(
@@ -155,7 +180,8 @@ impl World {
         // Check environment at T=0
         let start_aabb = riftphys_geom::aabb_of(&cap_shape, &cap_xf);
         let mut env_buffer = Vec::with_capacity(32);
-        for env in &self.environments {
+        for (ei, env) in self.environments.iter().enumerate() {
+            if !env_passes(ei) { continue; }
             env.query_aabb(&start_aabb, &mut env_buffer);
         }
 
@@ -187,6 +213,7 @@ impl World {
 
         for (ci, c) in self.colliders.iter().enumerate() {
             if let Some(ig) = ignore { if c.body == ig { continue; } }
+            if !passes(c) { continue; }
 
             if let Some(hit) = query::sweep_two_spheres_aabbs(
                 tip0, v, radius, base0, v, radius, std::slice::from_ref(&c.aabb), dt,
@@ -214,7 +241,7 @@ impl World {
         let sweep_aabb = Aabb::new(min_bound, max_bound);
 
         env_buffer.clear();
-        for env in &self.environments { env.query_aabb(&sweep_aabb, &mut env_buffer); }
+        for (ei, env) in self.environments.iter().enumerate() { if env_passes(ei) { env.query_aabb(&sweep_aabb, &mut env_buffer); } }
 
         for env_col in env_buffer {
             let env_aabb = riftphys_geom::aabb_of(&env_col.shape, &env_col.transform);

@@ -14,4 +14,4 @@ pub mod islands;
 pub mod sleep;
 mod voxel_env;
 
-pub use world::{World, JointProjection, WorldBuilder, Collider, RayHit, SweepHit, PlayerController, CarriedState};
+pub use world::{World, JointProjection, WorldBuilder, Collider, Contact, PatchReport, SLIDING_SLIP, RayHit, SweepHit, PlayerController, CarriedState};

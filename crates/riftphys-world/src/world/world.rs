@@ -78,6 +78,12 @@ pub struct Collider {
     pub material: riftphys_materials::materials::Material,
     /// The shape's pose in its body's frame (PARITY_SPEC W4d); `None` is the body's own pose.
     pub local: Option<Isometry>,
+    /// Collision filtering, Bullet's rule (RIFTENGINE_BACKEND_SPEC C2): a pair is tested only if
+    /// `(a.group & b.mask) != 0 && (b.group & a.mask) != 0`. Both default to all ones.
+    pub group: u32,
+    pub mask: u32,
+    /// A sensor's contacts go to `World::sensor_events`, never into the solve (C3). Default false.
+    pub sensor: bool,
 }
 
 impl Collider {
@@ -144,6 +150,8 @@ pub struct BounceStats {
     pub max_approach: f32,
 }
 
+/// One contact of the last step. Every reported impulse is the impulse on B (the collider at
+/// `b_collider`); A receives its negative. `normal` points from A to B.
 #[derive(Copy, Clone, Debug)]
 pub struct Contact {
     pub a_collider: usize,
@@ -152,7 +160,58 @@ pub struct Contact {
     pub normal: Vec3,
     pub depth: Scalar,
     pub env_material: Option<riftphys_materials::materials::MaterialId>,
+    /// The total normal impulse applied (N s), shock-propagation pass included: its meaning at
+    /// eee2217. Force readings use `normal_impulse()` (WORLD_SENSES_W1 W1.1).
     pub impulse: f32,
+    /// The shock pass's change to this contact's normal impulse (may be negative). A stacking
+    /// aid, not a force a real-mass solve gives.
+    pub shock_impulse: f32,
+    /// The friction impulse (world frame, on B) after the iterations. For a friction patch's
+    /// points, the patch's sliding impulse split equally (an attribution; see `PatchReport`).
+    pub tangent_impulse: Vec3,
+    /// B's velocity relative to A at the contact, tangential part, after the iterations (before
+    /// the shock pass, restitution and the position projection), at the step-start geometry.
+    /// Patch points report the patch's slip at its centroid.
+    pub slip: Vec3,
+    /// Sliding: the friction clamp is active (`at_limit`) **and** |slip| >= `SLIDING_SLIP` (WORLD_SENSES_W1
+    /// amendment 2, 2026-11-16: Gauss-Seidel saturates a lightly loaded corner at rest)
+    pub sliding: bool,
+    /// The friction clamp alone: |jt| >= mu_dyn(slip) jn (1 - 1e-4), jn after the iterations
+    pub at_limit: bool,
+}
+
+/// Slip speed (m/s) at or above which a contact at its friction limit counts as sliding
+/// (WORLD_SENSES_W1 amendment 2; the same bound as T2's "no slip").
+pub const SLIDING_SLIP: f32 = 1e-3;
+
+impl Contact {
+    /// A contact as the narrowphase finds it: nothing solved yet.
+    #[inline]
+    pub fn new(a_collider: usize, b_collider: usize, point: Vec3, normal: Vec3, depth: Scalar, env_material: Option<riftphys_materials::materials::MaterialId>) -> Self {
+        Self { a_collider, b_collider, point, normal, depth, env_material, impulse: 0.0, shock_impulse: 0.0, tangent_impulse: Vec3::ZERO, slip: Vec3::ZERO, sliding: false, at_limit: false }
+    }
+
+    /// The physical normal impulse: the total less the shock pass's share, at least 0. It keeps
+    /// restitution and the time-of-impact rows, which are real impulses.
+    #[inline]
+    pub fn normal_impulse(&self) -> f32 { (self.impulse - self.shock_impulse).max(0.0) }
+}
+
+/// A friction patch's report for the last step (WORLD_SENSES_W1 W1.2): the sliding impulse and
+/// torsion the solver applied once at the patch centroid. Impulses on B.
+#[derive(Copy, Clone, Debug)]
+pub struct PatchReport {
+    pub a_collider: usize,
+    pub b_collider: usize,
+    pub centroid: Vec3,
+    pub normal: Vec3,
+    pub tangent_impulse: Vec3,
+    /// N m s about `normal`
+    pub torsion_impulse: f32,
+    pub slip: Vec3,
+    /// As `Contact::sliding`: at the limit and slipping at least `SLIDING_SLIP`
+    pub sliding: bool,
+    pub at_limit: bool,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -344,6 +403,24 @@ pub struct World {
     /// Contacts the last solve matched to a warm entry
     pub(super) last_warm_matched: usize,
     pub(super) last_normal_impulse: Vec<f32>,
+    /// Sum of (n jn_phys + t) over each body's contacts last step, signed for that body (W1.3)
+    pub(super) last_contact_impulse: Vec<Vec3>,
+    /// Friction patches of the last step (W1.2)
+    pub last_frame_patches: Vec<PatchReport>,
+
+    /// RIFTENGINE_BACKEND_SPEC configuration, not carried state (outside `hash_carried`):
+    /// C1, whether solver batches and the narrowphase may use rayon's global pool
+    pub(super) parallel: bool,
+    /// C2, (group, mask) per environment, in `environments` order
+    pub(super) env_filters: Vec<(u32, u32)>,
+    /// C3, the last step's sensor contacts (impulse 0)
+    pub sensor_events: Vec<Contact>,
+    /// C4, per-body gravity overrides (empty when none is set) and this step's extra
+    /// accelerations (cleared each step)
+    pub(super) body_gravity: Vec<Option<Vec3>>,
+    pub(super) body_extra_accel: Vec<Vec3>,
+    /// C5, the approach speed (m/s) above which a contact bounces; 1 m/s by default
+    pub(super) restitution_threshold: f32,
 
     pub(super) prov_impulses_sum: f32,
     pub(super) prov_ccd_hits: u32,
@@ -455,6 +532,14 @@ impl World {
             warm_joints: BTreeMap::new(),
             last_warm_matched: 0,
             last_normal_impulse: vec![0.0; bodies],
+            last_contact_impulse: Vec::new(),
+            last_frame_patches: Vec::new(),
+            parallel: true,
+            env_filters: Vec::new(),
+            sensor_events: Vec::new(),
+            body_gravity: Vec::new(),
+            body_extra_accel: Vec::new(),
+            restitution_threshold: 1.0,
             prov_impulses_sum: 0.0,
             prov_ccd_hits: 0,
             prov_aero_sum: 0.0,
@@ -475,11 +560,70 @@ impl World {
     }
 
     pub fn add_environment(&mut self, env: Box<dyn SpatialEnvironment>) { self.environments.push(env); }
-    pub fn clear_environments(&mut self) { self.environments.clear(); }
+    pub fn clear_environments(&mut self) { self.environments.clear(); self.env_filters.clear(); }
     pub fn add_voxel_chunk(&mut self, chunk: VoxelChunk, origin: Vec3) {
         let env = Box::new(VoxelEnvironment::new(chunk, origin));
         self.environments.push(env);
     }
+    /* ---- RIFTENGINE_BACKEND_SPEC C1-C5: configuration, neutral at the defaults ---- */
+
+    /// C1: false runs every solver batch and the narrowphase on the calling thread, never
+    /// touching rayon's global pool. Results are identical either way. Default true.
+    pub fn set_parallel(&mut self, on: bool) { self.parallel = on; }
+    pub fn parallel(&self) -> bool { self.parallel }
+
+    /// C2: a collider's group and mask (Bullet's rule; both all ones by default).
+    pub fn set_collider_filter(&mut self, id: ColliderId, group: u32, mask: u32) {
+        if let Some(c) = self.colliders.get_mut(id.0 as usize) { c.group = group; c.mask = mask; }
+    }
+    /// C2: an environment's group and mask, by its index in `environments`.
+    pub fn set_environment_filter(&mut self, index: usize, group: u32, mask: u32) {
+        if self.env_filters.len() <= index { self.env_filters.resize(index + 1, (u32::MAX, u32::MAX)); }
+        self.env_filters[index] = (group, mask);
+    }
+    #[inline]
+    pub(super) fn env_filter(&self, index: usize) -> (u32, u32) { self.env_filters.get(index).copied().unwrap_or((u32::MAX, u32::MAX)) }
+
+    /// C3: a sensor collider reports its contacts in `sensor_events` and takes no part in the solve.
+    pub fn set_collider_sensor(&mut self, id: ColliderId, sensor: bool) {
+        if let Some(c) = self.colliders.get_mut(id.0 as usize) { c.sensor = sensor; }
+    }
+
+    /// C4: a body's own gravity in place of the world's (`None` restores the world's).
+    pub fn set_body_gravity(&mut self, id: BodyId, g: Option<Vec3>) {
+        let i = id.0 as usize;
+        if self.body_gravity.len() <= i { self.body_gravity.resize(i + 1, None); }
+        self.body_gravity[i] = g;
+        if self.body_gravity.iter().all(|g| g.is_none()) { self.body_gravity.clear(); }
+    }
+    pub fn body_gravity(&self, id: BodyId) -> Option<Vec3> { self.body_gravity.get(id.0 as usize).copied().flatten() }
+    /// C4: an extra acceleration for the next step only (central forces as F/m); cleared after it.
+    pub fn set_body_extra_accel(&mut self, id: BodyId, a: Vec3) {
+        let i = id.0 as usize;
+        if self.body_extra_accel.len() <= i { self.body_extra_accel.resize(i + 1, Vec3::ZERO); }
+        self.body_extra_accel[i] = a;
+    }
+    /// The gravity a contact pair shares for the shock passes (C4): the world's when no body has
+    /// an override; else each moving side's own, equal bit for bit, or None (no shock freeze).
+    pub(super) fn shared_gravity(&self, a: u32, a_mov: bool, b: Option<u32>, b_mov: bool) -> Option<Vec3> {
+        if self.body_gravity.is_empty() { return Some(self.gravity); }
+        let g = |id: u32| self.body_gravity.get(id as usize).copied().flatten().unwrap_or(self.gravity);
+        let bits = |v: Vec3| (v.x.to_bits(), v.y.to_bits(), v.z.to_bits());
+        match (a_mov, b.filter(|_| b_mov)) {
+            (true, Some(b)) => (bits(g(a)) == bits(g(b))).then(|| g(a)),
+            (true, None) => Some(g(a)),
+            (false, Some(b)) => Some(g(b)),
+            (false, None) => Some(self.gravity),
+        }
+    }
+
+    /// C5: approaches faster than this (m/s) bounce. Default 1 m/s; Bullet's is 0.2.
+    pub fn set_restitution_threshold(&mut self, v: f32) { self.restitution_threshold = v.max(0.0); }
+    pub fn restitution_threshold(&self) -> f32 { self.restitution_threshold }
+
+    /// W1.3: the net contact force on a body last step, physical normal plus friction (N).
+    pub fn contact_force(&self, body: BodyId, dt: f32) -> Vec3 { self.last_contact_impulse.get(body.0 as usize).copied().unwrap_or(Vec3::ZERO) / dt }
+
     pub fn add_balance_controller(&mut self, pelvis: BodyId, left: BodyId, right: BodyId, params: BalanceParams) {
         self.balances.push(BalanceInstance { pelvis, left, right, ctrl: BalanceCtrl::new(params) });
     }
@@ -617,7 +761,7 @@ impl World {
         let pose = self.bodies.pose(body.0);
         let aabb = aabb_of(&shape, &pose);
         let id = self.colliders.len() as u32;
-        self.colliders.push(Collider { body, shape, aabb, material, local: None });
+        self.colliders.push(Collider { body, shape, aabb, material, local: None, group: u32::MAX, mask: u32::MAX, sensor: false });
         ColliderId(id)
     }
 
@@ -625,7 +769,7 @@ impl World {
     /// the body's COM, such as a foot's toe. Like `add_collider` it never touches mass.
     pub fn add_collider_at(&mut self, body: BodyId, local: Isometry, shape: Shape, material: riftphys_materials::materials::Material) -> ColliderId {
         let id = self.colliders.len() as u32;
-        let mut c = Collider { body, shape, aabb: Aabb { min: Vec3::ZERO, max: Vec3::ZERO }, material, local: Some(local) };
+        let mut c = Collider { body, shape, aabb: Aabb { min: Vec3::ZERO, max: Vec3::ZERO }, material, local: Some(local), group: u32::MAX, mask: u32::MAX, sensor: false };
         c.aabb = aabb_of(&shape, &c.world_pose(self.bodies.pose(body.0)));
         self.colliders.push(c);
         ColliderId(id)
@@ -712,6 +856,8 @@ impl World {
         true
     }
 
+    /// The physical normal force on a body last step (N): the sum of `Contact::normal_impulse()`
+    /// over its contacts, on either side, over dt (WORLD_SENSES_W1 W1.3).
     #[inline]
     pub fn normal_force(&self, body: BodyId, dt: f32) -> f32 { self.last_normal_impulse.get(body.0 as usize).copied().unwrap_or(0.0) / dt }
 

@@ -17,9 +17,24 @@ const WARM_MATCH_TOL: f32 = 0.01;
 /// result identical either way.
 const PAR_MIN: usize = 64;
 
+/// `parallel` false (RIFTENGINE_BACKEND_SPEC C1) keeps every batch on the calling thread.
 #[inline]
-fn run_batch<F: Fn(&usize) + Sync + Send>(batch: &[usize], f: F) {
-    if batch.len() >= PAR_MIN { batch.par_iter().for_each(f) } else { batch.iter().for_each(f) }
+fn run_batch<F: Fn(&usize) + Sync + Send>(parallel: bool, batch: &[usize], f: F) {
+    if parallel && batch.len() >= PAR_MIN { batch.par_iter().for_each(f) } else { batch.iter().for_each(f) }
+}
+
+/// Group indices for the shock passes (C4): contacts sharing a gravity (bit for bit) share a
+/// group, numbered in the order of the gravities' bits. One gravity gives one group, 0.
+/// `None` entries (mismatched pairs) get `u32::MAX` and are left out by the callers.
+pub(super) fn gravity_groups(shared: &[Option<Vec3>]) -> Vec<u32> {
+    let bits = |v: Vec3| (v.x.to_bits(), v.y.to_bits(), v.z.to_bits());
+    let mut keys: Vec<(u32, u32, u32)> = shared.iter().flatten().map(|&g| bits(g)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    shared.iter().map(|g| match g {
+        Some(g) => keys.binary_search(&bits(*g)).map(|i| i as u32).unwrap_or(u32::MAX),
+        None => u32::MAX,
+    }).collect()
 }
 
 #[derive(Copy, Clone)]
@@ -479,6 +494,8 @@ impl World {
         let beta = 0.05;     // Lowered for stability
         let slop = 0.005;
         let num_bodies = self.bodies.len();
+        let parallel = self.parallel;
+        let restitution_threshold = self.restitution_threshold;
 
         // Bodies in any joint (PARITY_SPEC W6 leaves their contacts as they were)
         let mut jointed = vec![false; num_bodies];
@@ -566,7 +583,7 @@ impl World {
                 return cs;
             }
             // Applied after the solve, only to contacts that carried load (see below)
-            if v_rel_n < -1.0 {
+            if v_rel_n < -restitution_threshold {
                 cs.restitution_bias = -pair.restitution * v_rel_n;
                 // W6: free bodies bounce at their time of impact; jointed ones as before
                 if !jointed[ai as usize] && (b_is_terrain || !jointed[bi as usize]) {
@@ -788,7 +805,7 @@ impl World {
         for _it in 0..iterations {
             // A. Solve Joints (Batched Parallel)
             for batch in &joint_batches {
-                run_batch(batch, |&j_idx| {
+                run_batch(parallel, batch, |&j_idx| {
                     let bodies = unsafe { bodies_ptr.get_mut() };
                     // Distance joints without anchors or damping keep their original row, bit for
                     // bit; anchored ones and D6 joints run their JointRows (PARITY_SPEC W4c)
@@ -837,7 +854,7 @@ impl World {
 
             // B. Solve Contacts (Batched Parallel)
             for batch in &contact_batches {
-                run_batch(batch, move |&c_idx| {
+                run_batch(parallel, batch, move |&c_idx| {
                     let cs = &constraints_slice[c_idx];
                     let bodies = unsafe { bodies_ptr.get_mut() };
                     let acc_jn_slice = unsafe { acc_jn_ptr.get_mut_slice(num_constraints) };
@@ -914,6 +931,41 @@ impl World {
             }
         }
 
+        // WORLD_SENSES_W1: slip and the clamp state as the friction rows last saw them (after the
+        // iterations, before the shock pass, restitution and projection). Reporting only.
+        let mut w1_slip = vec![Vec3::ZERO; constraints.len()];
+        let mut w1_limit = vec![false; constraints.len()];
+        let mut w1_tangent: Vec<Vec3> = constraints.iter().enumerate()
+            .map(|(i, cs)| cs.t1 * acc_jt[2 * i] + cs.t2 * acc_jt[2 * i + 1]).collect();
+        for (c_idx, cs) in constraints.iter().enumerate() {
+            if cs.patch { continue; }
+            let v = contact_rel_vel(&self.bodies, cs);
+            let vt = v - cs.normal * v.dot(cs.normal);
+            w1_slip[c_idx] = vt;
+            let jn = acc_jn[c_idx];
+            let jt = Vec3::new(acc_jt[2 * c_idx], acc_jt[2 * c_idx + 1], 0.0).length();
+            w1_limit[c_idx] = jn > 0.0 && jt >= mu_dynamic(cs, slip_speed(&self.bodies, cs)) * jn * (1.0 - 1e-4);
+        }
+        self.last_frame_patches.clear();
+        for (k, p) in patches.iter().enumerate() {
+            let cs = &p.at;
+            let v = contact_rel_vel(&self.bodies, cs);
+            let vt = v - cs.normal * v.dot(cs.normal);
+            let jn: f32 = p.points.iter().map(|&i| acc_jn[i]).sum();
+            let t = cs.t1 * patch_acc[3 * k] + cs.t2 * patch_acc[3 * k + 1];
+            let at_limit = jn > 0.0 && Vec3::new(patch_acc[3 * k], patch_acc[3 * k + 1], 0.0).length() >= mu_dynamic(cs, slip_speed(&self.bodies, cs)) * jn * (1.0 - 1e-4);
+            let sliding = at_limit && vt.length() >= super::world::SLIDING_SLIP;
+            // The equal split reproduces the centroid's force and moment: sum (p_i - c) = 0
+            let share = t / p.points.len() as f32;
+            for &i in &p.points { w1_tangent[i] = share; w1_slip[i] = vt; w1_limit[i] = at_limit; }
+            let c0 = &contacts[p.points[0]];
+            let centroid = p.points.iter().fold(Vec3::ZERO, |s, &i| s + contacts[i].point) / p.points.len() as f32;
+            self.last_frame_patches.push(super::world::PatchReport {
+                a_collider: c0.a_collider, b_collider: c0.b_collider, centroid, normal: cs.normal,
+                tangent_impulse: t, torsion_impulse: patch_acc[3 * k + 2], slip: vt, sliding, at_limit,
+            });
+        }
+
         // Warm-start cache for next step: the impulses as the iterations left them. Stored before
         // the shock pass, whose frozen-body jn on a light body under a heavy one is far larger
         // than a solve with real masses gives, and before restitution, so a bounce isn't stored.
@@ -965,15 +1017,25 @@ impl World {
         // gravity, with the lower body of each pair treated as immovable, so support reaches
         // the top of a stack in one sweep. Plain iterations can't push enough impulse through a
         // light body: a 1000 kg box dropped on a 1 kg box crushed straight through it.
-        let up = if self.gravity.length_squared() > 0.0 { -self.gravity.normalize() } else { Vec3::Y };
-        let height = |cs: &ContactConstraint| {
+        // C4: contacts grouped by the gravity their pair shares, each ordered along its own up; a
+        // mismatched pair has no shock pass. With no overrides: one group, the world's, as before.
+        let up_of = |g: Vec3| if g.length_squared() > 0.0 { -g.normalize() } else { Vec3::Y };
+        let shared: Vec<Option<Vec3>> = constraints.iter().map(|cs| {
+            self.shared_gravity(cs.ai, cs.inv_a > 0.0, (!cs.b_is_terrain).then_some(cs.bi), !cs.b_is_terrain && cs.inv_b > 0.0)
+        }).collect();
+        let group = gravity_groups(&shared);
+        let height = |x: usize| {
+            let cs = &constraints[x];
+            let up = up_of(shared[x].unwrap_or(self.gravity));
             let ha = self.bodies.pose(cs.ai).pos.dot(up);
             if cs.b_is_terrain { f32::NEG_INFINITY } else { ha.min(self.bodies.pose(cs.bi).pos.dot(up)) }
         };
-        let mut order: Vec<usize> = (0..constraints.len()).filter(|&i| !constraints[i].soft && (constraints[i].inv_a > 0.0 || constraints[i].inv_b > 0.0)).collect();
-        order.sort_by_key(|&x| (riftphys_core::det::sort_key6(height(&constraints[x])), x));
+        let mut order: Vec<usize> = (0..constraints.len()).filter(|&i| !constraints[i].soft && (constraints[i].inv_a > 0.0 || constraints[i].inv_b > 0.0) && shared[i].is_some()).collect();
+        order.sort_by_key(|&x| (group[x], riftphys_core::det::sort_key6(height(x)), x));
+        let mut shock_delta = vec![0.0f32; constraints.len()];
         for &c_idx in &order {
             let mut cs = constraints[c_idx];
+            let up = up_of(shared[c_idx].unwrap());
             if cs.inv_a > 0.0 && cs.inv_b > 0.0 {
                 // Freeze the lower body for this pass
                 if self.bodies.pose(cs.ai).pos.dot(up) < self.bodies.pose(cs.bi).pos.dot(up) {
@@ -989,6 +1051,7 @@ impl World {
             let old = acc_jn[c_idx];
             let new = (old + (cs.depth_bias - v) * cs.m_n).max(0.0);
             acc_jn[c_idx] = new;
+            shock_delta[c_idx] = new - old;
             apply_contact_impulse(&mut self.bodies, &cs, cs.normal * (new - old));
         }
 
@@ -1264,9 +1327,28 @@ impl World {
             }
         }
 
-        // 4. Write back the final normal impulses to the contact array
+        // 4. Write back the final normal impulses to the contact array, and the W1 readings
         for (i, contact) in contacts.iter_mut().enumerate() {
             contact.impulse = acc_jn[i];
+            contact.shock_impulse = shock_delta[i];
+            contact.tangent_impulse = w1_tangent[i];
+            contact.slip = w1_slip[i];
+            contact.at_limit = w1_limit[i];
+            contact.sliding = w1_limit[i] && w1_slip[i].length() >= super::world::SLIDING_SLIP;
+        }
+        // W1.3: per-body sums of the physical normal impulse and the net contact impulse
+        if self.last_normal_impulse.len() < num_bodies { self.last_normal_impulse.resize(num_bodies, 0.0); }
+        self.last_contact_impulse.clear();
+        self.last_contact_impulse.resize(num_bodies, Vec3::ZERO);
+        for (contact, cs) in contacts.iter().zip(&constraints) {
+            let jn = contact.normal_impulse();
+            let j = cs.normal * jn + contact.tangent_impulse;
+            self.last_normal_impulse[cs.ai as usize] += jn;
+            self.last_contact_impulse[cs.ai as usize] -= j;
+            if !cs.b_is_terrain {
+                self.last_normal_impulse[cs.bi as usize] += jn;
+                self.last_contact_impulse[cs.bi as usize] += j;
+            }
         }
     }
 }

@@ -479,6 +479,48 @@ mod tests {
         }
         println!("biped standing still 60 s: pelvis drift {:.3e} m, feet {:.3e} m, pelvis y {:.4} -> min {:.4}", worst, feet, p0.y, min_y);
     }
+
+    /// WORLD_SENSES_W1 F1 and T3 on the standing biped (no push, no lean, StandPd): the feet's
+    /// normal_force equals the sum of their contacts' physical normal impulses bit for bit, the
+    /// two feet carry the body's weight within 0.5% (mean over 1 s after 2 s settling), and every
+    /// contact is within the Coulomb bound. RiftPhys's stand has no guide (argref's has one).
+    #[test]
+    #[ignore]
+    fn w1_stand_force_readings() {
+        let cfg = BipedConfig { push_rate: 0.0, start_lean: 0.0, ..Default::default() };
+        let ctl = StandPd::default();
+        let mut rng = Rng::new(7);
+        let mut world = World::with_capacity(32, 32);
+        let mut b = Biped::build(&mut world, &cfg, &mut rng);
+        let dt = 1.0 / (CONTROL_HZ * SUBSTEPS) as f32;
+        let weight: f32 = b.masses.iter().map(|m| m.1).sum::<f32>() * G;
+        for _ in 0..2 * CONTROL_HZ { b.tick(&mut world, |w, b| ctl.command(w, b)); }
+        let (mut sum, mut n, mut shock, mut total) = (0.0f64, 0, 0.0f32, 0.0f32);
+        for _ in 0..CONTROL_HZ {
+            b.tick(&mut world, |w, b| ctl.command(w, b));
+            let mut feet = 0.0f32;
+            for s in 0..2 {
+                let mut jn = 0.0f32;
+                for c in &world.last_frame_contacts {
+                    let on = world.colliders[c.a_collider].body == b.foot[s] || world.colliders[c.b_collider].body == b.foot[s];
+                    if !on { continue; }
+                    jn += c.normal_impulse();
+                    let p = world.pair_props(world.colliders[c.a_collider].material.id, world.colliders[c.b_collider].material.id);
+                    let mu = p.mu_k + (p.mu_s - p.mu_k) * (-(c.slip.length() / p.stribeck_v.max(1e-4)).powi(2)).exp();
+                    assert!(c.tangent_impulse.length() <= mu * c.normal_impulse() * (1.0 + 1e-5) + 1e-6, "T3: a foot contact exceeds the Coulomb bound");
+                    shock += c.shock_impulse;
+                    total += c.impulse;
+                }
+                assert_eq!((world.normal_force(b.foot[s], dt) * dt).to_bits(), (jn / dt * dt).to_bits(), "F1: foot {} normal_force differs from its contacts' sum", s);
+                feet += world.normal_force(b.foot[s], dt);
+            }
+            sum += feet as f64;
+            n += 1;
+        }
+        let mean = (sum / n as f64) as f32;
+        println!("W1 stand: feet carry {:.2} N of {:.2} N weight ({:+.3}%); N4: shock share {:.4}", mean, weight, (mean / weight - 1.0) * 100.0, shock / total.max(1e-9));
+        assert!((mean - weight).abs() <= 0.005 * weight, "F1: feet {:.2} N against weight {:.2} N", mean, weight);
+    }
 }
 
 

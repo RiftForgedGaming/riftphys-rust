@@ -61,7 +61,9 @@ is the impulse on B; A receives its negative (`apply_contact_impulse`, solver.rs
   before the shock pass, restitution and the position projection. That is the slip the friction
   row last solved against, as T3 checks it.
   - Patch points report the patch's slip at its centroid.
-- `sliding: bool`: the friction clamp is active, |jt| ≥ μ_dyn(slip)·jn_iter·(1 − 1e-4), where
+- `sliding: bool` (as amended 2026-11-16, amendment 2 below: the clamp **and**
+  |slip| ≥ `SLIDING_SLIP` = 1e-3 m/s; the clamp alone is `at_limit`). As first written: the
+  friction clamp is active, |jt| ≥ μ_dyn(slip)·jn_iter·(1 − 1e-4), where
   jn_iter is jn after the iterations. Patch points report the patch's clamp state.
 
 **W1.2, patch friction.**
@@ -230,3 +232,85 @@ Every run is single-core, as usual. Tolerances are relative to the analytic valu
    definition, and the mean against the peak.
 8. **LOW: N1's assumptions.** The derives and the FFI v1 conversion were checked and stated
    (Contact: Copy, Clone, Debug only; FFI v1 maps named fields).
+
+## 7. Built and measured (2026-11-16, with RIFTENGINE_BACKEND_SPEC C1-C5)
+
+**N1: met.** Every A5 item is bit-identical before and after (RIFTENGINE_BACKEND_SPEC 6a).
+
+**Amendment 2 (2026-11-16, after a fail; accepted by the Reviewer): `sliding`.**
+- **The fail:** T2's resting box had exact totals (friction 5.0419 N, normal 8.4152 N, slip
+  2e-10 m/s), but one lightly loaded corner sat at its friction limit (ratio 1.00000).
+  Gauss–Seidel saturates a light corner at rest, so "clamp active" was true and T2's "sliding
+  false" failed.
+- **Now:** `sliding` = the clamp **and** |slip| ≥ `SLIDING_SLIP` (one constant, 1e-3 m/s, the
+  same as T2's no-slip bound), on `Contact` and `PatchReport` alike. A new `at_limit` field holds
+  the clamp alone. T2 prints the count of `at_limit` contacts (1 of 4).
+
+**Results:**
+- **T1:** μ_k·Σjn within 1% while sliding, opposing the slip, `sliding` true.
+- **T2:** passes under amendment 2.
+- **T3:** passes everywhere.
+- **T4:** patch sums, and the moment about the centroid and the COM within 1e-6; the torsion
+  opposes the spin.
+- **T6:** rolling slip 0.0, not sliding. With back-spin, sliding for 99 steps, then rolling.
+- **F1:** bit-exact. The biped stand's feet carry 784.81 N of 784.80 N weight (+0.001%; no
+  guide; N4 shock share 0).
+- **T5: fails as written; the cause is found.**
+  - At 1 s (a 60-step window from 1.0 to 1.25 s), the interface reads 9700.4 N against
+    9810.0 N, and the ground 9710.3 N against 9819.8 N.
+  - The heavy box's momentum budget closes. The interface's total impulse, shock included, is
+    40.876 N·s per step = m·g·dt, and the residual is about 0.001 N·s.
+  - The shortfall is the shock pass's share (0.31–0.70 N·s per step, falling). It freezes the
+    light box, so that impulse reaches the heavy box only: momentum the solve adds that no real
+    force supplies, while a 1000:1 stack settles. It is not the position projection, as first
+    reported.
+  - It decays. Over 60-step windows ending at 1, 2, 3, 5, 10 and 20 s, the physical interface
+    reads −2.95%, −0.07%, −0.01%, then −0.00% of 1000 g, with the shock share the same.
+  - At rest, `normal_impulse()` is exact. The reading under-counts only while the shock pass
+    props the stack up, which takes about 2 s for 1000:1 at 240 Hz.
+  - "Heavy" stays unavailable, per T5's rule, until the Reviewer and the Designer rule on it.
+
+**T5 ruling (the RiftPhys Reviewer, 2026-11-16).**
+- T5 stays as registered: read after 1 s. It is recorded as **failed**, a solver finding: a
+  1000:1 stack takes about 2 s to settle at 240 Hz, propped meanwhile by shock-pass momentum no
+  force supplies (−2.95% in the window ending at 1 s).
+- The fix (iterations, or the warm start stored before the shock pass) is a separate solver item,
+  not a W1 blocker.
+
+**Pre-registered 2026-11-16, before any run (the Reviewer's proposal; the Designer to see it, as
+it conditions a narrator word):**
+- **W1.4 settled rule:** a pair's force reading counts as settled when its shock share over the
+  tick, Σ`shock_impulse` / Σ`impulse`, is ≤ 0.5%. "Heavy", and any weight word, is spoken only
+  from settled readings; otherwise the narrator gives no weight word. The protocol's contacts
+  entry gains `shock_share` so the rule can be applied.
+- **T5b:** the T5 stack, 0 to 20 s at 240 Hz, in 60-step windows.
+  - In every window whose shock share is ≤ 0.5%, the interface and ground read within 1% of
+    1000 g and 1001 g.
+  - At least one such window must occur before 5 s.
+  - If T5b passes, "heavy" is available under the settled rule. T5 stays a recorded fail and an
+    open solver item.
+
+**T5b: failed (2026-11-16), recorded in the Reviewer's name, who proposed the pair-local rule.**
+- At 0.25 s the ground pair's shock share was 0.15% while it carried 38% of the weight
+  (3,761.7 N against 9,819.8): the propping was one contact up, at the interface (61.6%).
+- The rule can't see that.
+
+**W1.4 r2 candidate, the island-wide settled rule** (chosen after T5b's run, so the 1000:1 data
+can't confirm it):
+- A reading is settled when every contact pair in its island has a shock share ≤ 0.5% over the
+  window.
+- The island is the dynamic bodies connected by contacts and joints. Static, terrain and
+  kinematic bodies don't connect it, so one shocked stack doesn't veto readings elsewhere on the
+  same terrain.
+
+**T5c, pre-registered before any run, on cases not yet seen:**
+- **Cases:**
+  - (i) a three-box stack of 1, 100 and 1000 kg, heaviest on top, at 60 Hz;
+  - (ii) the 1000:1 pair at 120 Hz;
+  - (iii) a 1:1 pair beside a 1000:1 pair on the same ground, at 240 Hz.
+- **Criteria:**
+  - In every 60-step window, 0–20 s, where the island's largest pair shock share is ≤ 0.5%,
+    every pair in the island reads within 1% of its static load: g × the mass above it.
+  - Each case has a settled window before 5 s.
+  - In (iii), the 1:1 pair has a settled window before the 1000:1 pair does, or by 0.5 s.
+- If T5c passes, W1.4 r2 still needs the Designer's sign-off, and "heavy" stays off until then.

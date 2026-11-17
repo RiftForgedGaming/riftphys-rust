@@ -42,6 +42,10 @@ impl World {
         self.rotor_pending.clear();
         self.bounce_pseudo.clear();
         self.contact_loaded.clear();
+        self.sensor_events.clear();
+        self.last_frame_patches.clear();
+        self.last_normal_impulse.iter_mut().for_each(|x| *x = 0.0);
+        self.last_contact_impulse.clear();
         self.last_bounce_residual = 0.0;
         self.last_bounce_stats = Default::default();
         self.tick = self.tick.wrapping_add(1);
@@ -58,10 +62,16 @@ impl World {
             if !self.bodies.is_dynamic(i) || !self.sleep.is_awake(i as usize) { continue; }
             let mut vel = self.bodies.vel(i);
             let pose = self.bodies.pose(i);
-            let mut a_total = grav_eval(&self.gravity_proc, pose.pos);
-            if let Some(Some(ac)) = self.accel_comps.get(i as usize) {
+            // C4: a body's gravity override replaces the world's; its extra acceleration (set for
+            // this step only) adds. Neither is touched when unset, so the default is bit-identical.
+            let g_over = self.body_gravity.get(i as usize).copied().flatten();
+            let mut a_total = match g_over { Some(g) => g, None => grav_eval(&self.gravity_proc, pose.pos) };
+            if let Some(Some(_)) = self.accel_comps.get(i as usize) {
                 let (a_grav, a_extra) = Self::eval_extra_accel(&self.models, &self.bodies, &self.accel_comps, self.epoch_id, self.tick, i, pose, vel, &self.gravity_proc, dt);
-                a_total = a_grav + a_extra;
+                a_total = g_over.unwrap_or(a_grav) + a_extra;
+            }
+            if let Some(&x) = self.body_extra_accel.get(i as usize) {
+                if x != Vec3::ZERO { a_total += x; }
             }
             vel.lin += a_total * dt;
             self.bodies.set_vel(i, vel);
@@ -100,19 +110,22 @@ impl World {
             let mut local = Vec::new();
             let (ba, bb) = (ca.body.0, cb.body.0);
             if ba == bb || jointed.contains(&(ba.min(bb), ba.max(bb))) { return local; }
+            // C2, Bullet's rule
+            if (ca.group & cb.mask) == 0 || (cb.group & ca.mask) == 0 { return local; }
             // Contact distance covers both bodies' motion this step; depths are reported with the
             // fixed margin only, so the solver reads true penetration as depth - MELEE_CCD_MARGIN
             let reach = sweep[i] + sweep[j] - MELEE_CCD_MARGIN;
             if let Some(manifold) = collide_shapes(&ca.shape, &ca.world_pose(bodies.pose(ca.body.0)), &cb.shape, &cb.world_pose(bodies.pose(cb.body.0)), reach) {
                 for pt_idx in 0..manifold.len {
                     let pt = &manifold.points[pt_idx as usize];
-                    local.push(Contact { a_collider: i, b_collider: j, point: pt.position, normal: pt.normal, depth: pt.penetration - reach + MELEE_CCD_MARGIN, env_material: None, impulse: 0.0 });
+                    local.push(Contact::new(i, j, pt.position, pt.normal, pt.penetration - reach + MELEE_CCD_MARGIN, None));
                 }
             }
             local
         };
         // Small scenes run on this thread (rayon overhead dominates); output order is the same
-        let mut raw_contacts: Vec<Contact> = if pairs.len() >= PAR_MIN {
+        let parallel = self.parallel;
+        let mut raw_contacts: Vec<Contact> = if parallel && pairs.len() >= PAR_MIN {
             pairs.par_iter().flat_map(narrow).collect()
         } else {
             pairs.iter().flat_map(narrow).collect()
@@ -121,12 +134,16 @@ impl World {
         let env_one = |(ci, c): (usize, &Collider)| -> Vec<Contact> {
             let mut local = Vec::new();
             let mut env_buffer = Vec::new();
-            for env in &self.environments { env.query_aabb(&c.aabb, &mut env_buffer); }
+            for (ei, env) in self.environments.iter().enumerate() {
+                let (eg, em) = self.env_filter(ei);
+                if (c.group & em) == 0 || (eg & c.mask) == 0 { continue; }
+                env.query_aabb(&c.aabb, &mut env_buffer);
+            }
             for env_col in env_buffer {
                 if let Some(manifold) = collide_shapes(&c.shape, &c.world_pose(bodies.pose(c.body.0)), &env_col.shape, &env_col.transform, sweep[ci]) {
                     for pt_idx in 0..manifold.len {
                         let pt = &manifold.points[pt_idx as usize];
-                        local.push(Contact { a_collider: ci, b_collider: TERRAIN_CI, point: pt.position, normal: pt.normal, depth: pt.penetration - sweep[ci] + MELEE_CCD_MARGIN, env_material: Some(env_col.material), impulse: 0.0 });
+                        local.push(Contact::new(ci, TERRAIN_CI, pt.position, pt.normal, pt.penetration - sweep[ci] + MELEE_CCD_MARGIN, Some(env_col.material)));
                     }
                 }
             }
@@ -134,12 +151,19 @@ impl World {
         };
         let env_contacts: Vec<Contact> = if self.environments.is_empty() {
             Vec::new()
-        } else if colliders.len() >= PAR_MIN {
+        } else if parallel && colliders.len() >= PAR_MIN {
             colliders.par_iter().enumerate().flat_map(env_one).collect()
         } else {
             colliders.iter().enumerate().flat_map(env_one).collect()
         };
         raw_contacts.extend(env_contacts);
+        // C3: a sensor's contacts never reach the solve, islands, sleep or the ballistic choice
+        if self.colliders.iter().any(|c| c.sensor) {
+            let is_sensor = |c: &Contact| self.colliders[c.a_collider].sensor || (c.b_collider != TERRAIN_CI && self.colliders[c.b_collider].sensor);
+            let (sensed, solid): (Vec<Contact>, Vec<Contact>) = raw_contacts.into_iter().partition(|c| is_sensor(c));
+            self.sensor_events = sensed;
+            raw_contacts = solid;
+        }
 
         // --- STAGE 3: Solve Contacts (Velocity Level) ---
         let mut contacts = self.cull_and_orient_contacts(raw_contacts);
@@ -382,6 +406,7 @@ impl World {
         self.sleep.evaluate(count, &self.bodies);
         self.update_colliders_aabb();
         self.last_frame_contacts = contacts;
+        self.body_extra_accel.clear();
 
         if self.debug.dump_state_every > 0 && self.tick % self.debug.dump_state_every as u64 == 0 {
             let mut ke_lin_total = 0.0;
@@ -445,20 +470,33 @@ impl World {
     /// One pass of position-level contact projection: pushes each penetrating pair apart (with
     /// rotation, through each body's inverse inertia) until only the slop remains.
     fn project_contacts(&mut self, pcs: &[PosContact], split: &mut [(Vec3, Vec3)], shock: bool) {
-        let up = if self.gravity.length_squared() > 0.0 { -self.gravity.normalize() } else { Vec3::Y };
+        let up_of = |g: Vec3| if g.length_squared() > 0.0 { -g.normalize() } else { Vec3::Y };
+        let movable = |w: &World, id: u32| w.bodies.inv_mass_of(id) > 0.0 && w.sleep.is_awake(id as usize);
+        // C4: each contact's shared gravity (None: mismatched, no shock pass); the world's for all
+        // when no body has an override, so the order below is today's
+        let shared: Vec<Option<Vec3>> = if shock {
+            pcs.iter().map(|pc| self.shared_gravity(pc.a, movable(self, pc.a), pc.b, pc.b.map_or(false, |b| movable(self, b)))).collect()
+        } else { Vec::new() };
         let mut order: Vec<usize> = (0..pcs.len()).collect();
         if shock {
-            let height = |pc: &PosContact| match pc.b {
-                Some(b) => self.bodies.pose(pc.a).pos.dot(up).min(self.bodies.pose(b).pos.dot(up)),
-                None => f32::NEG_INFINITY,
+            order.retain(|&x| shared[x].is_some());
+            let group = super::solver::gravity_groups(&shared);
+            let height = |x: usize| {
+                let pc = &pcs[x];
+                let up = up_of(shared[x].unwrap());
+                match pc.b {
+                    Some(b) => self.bodies.pose(pc.a).pos.dot(up).min(self.bodies.pose(b).pos.dot(up)),
+                    None => f32::NEG_INFINITY,
+                }
             };
-            order.sort_by_key(|&x| (riftphys_core::det::sort_key6(height(&pcs[x])), x));
+            order.sort_by_key(|&x| (group[x], riftphys_core::det::sort_key6(height(x)), x));
         }
         for &k in &order {
             let pc = &pcs[k];
-            let mut a_mov = self.bodies.inv_mass_of(pc.a) > 0.0 && self.sleep.is_awake(pc.a as usize);
-            let mut b_mov = pc.b.map_or(false, |b| self.bodies.inv_mass_of(b) > 0.0 && self.sleep.is_awake(b as usize));
+            let mut a_mov = movable(self, pc.a);
+            let mut b_mov = pc.b.map_or(false, |b| movable(self, b));
             if shock && a_mov && b_mov {
+                let up = up_of(shared[k].unwrap());
                 let (ha, hb) = (self.bodies.pose(pc.a).pos.dot(up), self.bodies.pose(pc.b.unwrap()).pos.dot(up));
                 if ha < hb { a_mov = false; } else { b_mov = false; }
             }
