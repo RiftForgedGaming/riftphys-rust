@@ -320,6 +320,20 @@ One `GameWorld` per RiftEngine tile world, created with `parallel = false`,
   - "Relative" for a trajectory is against the 1 s displacement, not each step's own (confirmed
     by the Reviewer).
 
+## 6d. Gap: FIX 1 holds world y (LOW-MEDIUM, registered 2026-11-17 by the RiftPhys Reviewer; with G)
+
+- step.rs's FIX 1 (the terrain grounding snap) zeroes vel.y and restores pos.y in **world y**.
+  Under C4's `set_body_gravity`, a body with sideways or upward gravity that's crushed into rigid
+  terrain gets the wrong axis held.
+- Since PARITY_SPEC 3.4c FIX 1 (i') it fires only on a true crush (penetration ≥ the slop), so
+  it's rarer, but not gone.
+- **Options, each through the full A5:**
+  - (a) use the body's own up (−g normalised, as C4's shock grouping does) for the velocity
+    component and the position revert;
+  - (b) remove FIX 1. 3.4c makes terrain push and (i') confines FIX 1 to a true crush, so
+    removal may well be A5-neutral too.
+- Not now: register it, build it with G.
+
 ## 6c. Gap: rotation lock (MEDIUM, registered 2026-11-17 by the RiftPhys Reviewer; built with G)
 
 - **Found by** PARITY_SPEC 3.4c's rotation-locked slope test: infinite inertia doesn't lock a

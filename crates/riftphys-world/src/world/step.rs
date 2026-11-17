@@ -361,13 +361,15 @@ impl World {
             if d_lin != Vec3::ZERO { vel.lin += d_lin / dt; }
 
             // FIX 1: MASS RATIO CRUSH (Floor grounding guarantee)
-            // Only contacts that actually touch (true penetration within the slop) ground a body;
-            // speculative contacts reach MELEE_CCD_MARGIN (5 cm) out, and counting them froze any
-            // body that close above terrain (a welding torch could not descend to its seam).
+            // Only a body crushed into rigid terrain, true penetration of at least the slop, is
+            // held (PARITY_SPEC 3.4c FIX 1 (i'), 2026-11-17). It used to fire on any gap under the
+            // slop as well, and then held a body hovering above the ground with no contact force
+            // (W1's terrain readings read 0 N). Speculative contacts reach MELEE_CCD_MARGIN (5 cm)
+            // out, and counting them froze any body that close above terrain.
             let mut touching_ground = false;
             for c in &contacts {
                 if c.b_collider == TERRAIN_CI && self.colliders[c.a_collider].body.0 == i
-                    && c.depth - MELEE_CCD_MARGIN > -CONTACT_POS_SLOP
+                    && c.depth - MELEE_CCD_MARGIN >= CONTACT_POS_SLOP
                     && self.contact_pair_props(c).stiffness <= 0.0 {
                     touching_ground = true; break;
                 }

@@ -392,6 +392,93 @@ can't confirm it):
   r2's confirmed scope is two-high up to 1000:1 at 120 and 240 Hz, and three-high
   (1/100/1000) at 240 Hz. The 60 Hz three-high stack topples (i), a solver item.
 
+**"Heavy": the Designer's rule (2026-11-17).**
+- The Designer, verbatim: "Heavy, in terms of maximum motor torque output. A motor that can only
+  lift 250 lb should be rated for 150 before anything is heavy. Use the same ratio going up.
+  1:0.6".
+- So "heavy" is relative to the body's own strength, not an absolute mass or a settled force:
+  - each motor's **rated load is 0.6 × its maximum** (250 lb of lift → rated for 150 lb);
+  - a load is heavy when lifting it needs **more than 60% of a carrying motor's maximum
+    torque**;
+  - the same 0.6 ratio applies to every motor, so a stronger body's threshold scales up with
+    it.
+- **Our reading, not yet confirmed by the Designer** (the Reviewer, 2026-11-17):
+  - (1) "holding or lifting": he said "lift". A static hold also needs torque, so it's included
+    here, pending his word.
+  - (2) "any carrying motor above 0.6 × its maximum" is our aggregation. He named none. The
+    alternative would be the limb's combined effort.
+  - (3) torque, not weight: since the rule is torque-based, the same load can be heavy in one
+    pose and not another, because the lever arm changes the torque. That's likely what "in
+    terms of maximum motor torque output" intends.
+- **Where the numbers come from:**
+  - maximum torque: the actuator's limit. That's the body controller's own torque clamp, a URDF
+    joint's `effort`, or, for a riftphys-world velocity-mode D6 drive, `max_impulse` / dt.
+    `max_impulse` caps the motor row per step (solver.rs), so it's a torque only at the world's
+    step dt (1/240 s at 240 Hz). Position-mode drives don't use it.
+  - A motor with no stated maximum (no controller clamp, no URDF `effort`, and not a
+    velocity-mode drive) gets no "heavy" word. The rule doesn't apply to it, and no maximum is
+    invented (the Reviewer, 2026-11-17).
+  - load torque: what the motor needs to hold the load.
+  - The body controller (URIEL's) already knows both for its own motors, so this needs no new
+    RiftPhys readings unless URIEL asks for them.
+- **What this replaces:** "heavy" no longer comes from W1's contact force with the W1.4 r2
+  settled rule. W1.4 r2 stays the rule for force words (what a foot or hand feels pressing), and
+  the FIX 1 snapped-body guard stays with it.
+- **The Designer's second answer (2026-11-17), verbatim:** "I would say based on both since the
+  effort to lift is the static friction and the effort to hold it is much easier since an object
+  in motion stays in motion. We need to actually applaud the laws of Newton here."
+  - So reading (1) is confirmed: lifting and holding both count, and they are judged
+    separately.
+  - **Lifting:** the motor supplies the weight plus m·a to accelerate the load (Newton's
+    second law), plus the joint's own breakaway (static) friction before anything moves. It's
+    the higher effort.
+  - **Holding**, still or at steady speed: the weight torque **minus** the joint's friction
+    capacity, floored at 0 (the Reviewer's correction, 2026-11-17).
+    - Gravity acts the whole time, so Newton's first law removes only the acceleration term.
+      Holding isn't free.
+    - Joint friction opposes the motion about to happen. Lifting, it adds to the motor's load;
+      holding, the load is trying to drop, so friction helps. A self-locking gearbox can hold
+      with no motor torque.
+    - So **lift = W + m·a + friction** and **hold = max(0, W − friction)**: the hold is easier
+      by the acceleration term plus twice the friction capacity. Without joint friction, holding
+      takes the same torque as lifting at a steady speed.
+  - **RiftPhys's joint friction:** each D6 axis has Coulomb friction (`set_d6_damping`'s
+    `friction`, N m; a single capacity, no separate static and kinetic values). URDF
+    `<dynamics friction>` maps to it. It defaults to 0, so without it hold = W.
+  - So an object can be heavy to lift and not heavy to hold. Each phase uses the same test: more
+    than 0.6 × the carrying motor's maximum torque.
+  - **Felt case, no formula needed:**
+    - URIEL's controller knows the torque it actually applies, which already includes weight,
+      acceleration and friction. Judge |τ applied| against 0.6 × τ_max per motor.
+    - Label the phase from joint speed: starting from rest is lift; |q̇| ≈ 0 under load is hold.
+    - The formulas above are needed only if "both" also means predicting for untouched
+      objects.
+- **The Designer's third answer (2026-11-17), verbatim:** "Predicted, but without training on
+  that data until URIEL can properly predict within 10% of the actual weight".
+  - So "heavy" is also predicted for objects the body hasn't touched: their weight, through the
+    lift and hold formulas above, against 0.6 × the motor's maximum torque.
+  - **The gate:** predicted judgements aren't used as training data until URIEL's weight
+    predictions are within 10% of the actual weight.
+  - The actual weight is the simulation's ground truth, the body's mass × g, which RiftPhys
+    knows exactly. So the gate can be checked against it.
+  - Felt "heavy" (the measured torque) isn't gated.
+  - **Open, for URIEL to propose and the Reviewer to check** (the Designer didn't specify):
+    - how "within 10%" is measured: every prediction, a mean, or a share of trials;
+    - on which objects: held-out ones, not trained on;
+    - whether a gate once passed is re-checked.
+  - **What the Reviewer will require of URIEL's proposal (2026-11-17):**
+    - pre-registered: the measure, the object set and the threshold are fixed before the
+      evaluation run, and not tuned after;
+    - held-out objects never seen in training, differing in mass and in at least shape or
+      material;
+    - no leakage: the predictor never sees the ground-truth mass, or anything derived from it,
+      when predicting. Ground truth is for scoring only. Felt readings may train it;
+    - URIEL's measure (a share or a mean), with a confidence bound that clears 10% and the
+      worst-case error reported beside it;
+    - re-checked after every retrain. Predicted judgements leave training again if a re-check
+      fails.
+- **Still open, for the Designer:** readings (2) and (3) above. (1) is confirmed.
+
 **Terrain readings under FIX 1 (2026-11-17; PARITY_SPEC 3.4c, the FIX 1 item).**
 - step.rs's terrain grounding snap (FIX 1) can hold a body with no contact force. A sphere
   resting 2.9 mm above the field at 120 Hz reads 0.000 N, and a 10 m/s landing at 120 Hz reads

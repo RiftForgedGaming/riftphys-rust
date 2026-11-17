@@ -95,7 +95,7 @@ fn one_triangle_per_column() {
 
 /// Landing (design r3 F): a sphere and a capsule dropped 0.5 m onto a flat heightfield rest at
 /// r +- the slop, and their terrain contacts carry m g within 1% (W1's reading on terrain).
-fn landing(shape: Shape, rest_y: f32, hz: f32, v0: f32) -> (f32, f32, f32) {
+fn landing(shape: Shape, rest_y: f32, hz: f32, v0: f32) -> (f32, f32, f32, usize) {
     let mut w = World::with_capacity(4, 4);
     w.set_gravity(Vec3::new(0.0, -9.81, 0.0));
     w.add_environment(Box::new(Heightfield::new(5, 5, 1.0, 1.0, M::Concrete, vec![0.0; 25])));
@@ -110,27 +110,34 @@ fn landing(shape: Shape, rest_y: f32, hz: f32, v0: f32) -> (f32, f32, f32) {
     let mut low = f32::MAX;
     for _ in 0..(6.0 * hz) as usize { w.step(dt); low = low.min(w.get_body_pose(b).pos.y); }
     println!("  (lowest centre over the 6 s: {:.4})", low);
-    let mut jn = 0.0f64;
+    let (mut jn, mut snaps) = (0.0f64, 0usize);
     let n = 60;
     for _ in 0..n {
         w.step(dt);
         jn += w.last_frame_contacts.iter().filter(|c| c.b_collider == TERRAIN_CI).map(|c| c.normal_impulse() as f64).sum::<f64>();
+        if w.grounding_snapped(b) { snaps += 1; }
     }
     let force = (jn / n as f64 / dt as f64) as f32;
-    (w.get_body_pose(b).pos.y, force, m * 9.81)
+    (w.get_body_pose(b).pos.y, force, m * 9.81, snaps)
 }
 
+/// Gates (FIX 1 item, registered 2026-11-17 before the (i') build): every case rests in the band
+/// and its terrain contacts carry m g within 1%, both rates and every speed; and at 120 Hz FIX 1
+/// doesn't fire in the force window. Every case is reported before any failure.
 #[test]
 fn landing_rests_on_the_contact() {
+    let mut fails = Vec::new();
     for (label, shape, rest) in [("sphere", Shape::Sphere { r: R }, R), ("capsule", Shape::Capsule { r: R, hh: 0.2 }, 0.3f32)] {
         for (hz, v0) in [(60.0f32, 0.0f32), (60.0, 10.0), (120.0, 10.0), (60.0, 20.0), (120.0, 20.0)] {
-            let (y, f, mg) = landing(shape, rest, hz, v0);
-            println!("3.4c landing, {} at {} Hz from {} m/s: centre {:.4} (rest {:.3} +- {}), terrain force {:.3} N against m g {:.3} N ({:+.3}%)",
-                     label, hz, v0, y, rest, SLOP, f, mg, (f / mg - 1.0) * 100.0);
-            assert!((y - rest).abs() <= SLOP, "{} at {} Hz from {} m/s: centre {:.4}, rest {:.3}", label, hz, v0, y, rest);
-            if v0 == 0.0 { assert!((f - mg).abs() <= 0.01 * mg, "{} at {} Hz: terrain force {:.3} N against {:.3}", label, hz, f, mg); }
+            let (y, f, mg, snaps) = landing(shape, rest, hz, v0);
+            println!("3.4c landing, {} at {} Hz from {} m/s: centre {:.4} (rest {:.3} +- {}), terrain force {:.3} N against m g {:.3} N ({:+.3}%), FIX 1 window firings {}",
+                     label, hz, v0, y, rest, SLOP, f, mg, (f / mg - 1.0) * 100.0, snaps);
+            if (y - rest).abs() > SLOP { fails.push(format!("{} at {} Hz from {} m/s: centre {:.4}, rest {:.3}", label, hz, v0, y, rest)); }
+            if (f - mg).abs() > 0.01 * mg { fails.push(format!("{} at {} Hz from {} m/s: terrain force {:.3} N against {:.3}", label, hz, v0, f, mg)); }
+            if hz == 120.0 && snaps > 0 { fails.push(format!("{} at {} Hz from {} m/s: FIX 1 fired {} times in the force window", label, hz, v0, snaps)); }
         }
     }
+    assert!(fails.is_empty(), "landing: {}", fails.join("; "));
 }
 
 /// A capsule pushed 5 m over a sloped field doesn't sink more than the slop, rotation free.

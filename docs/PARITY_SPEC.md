@@ -2027,6 +2027,22 @@ contact force.**
     the work stops there: it is a parity question for the Designer (P4/P5 may need
     re-measuring), not one to absorb.
   - Built and run only on the Designer's go.
+  - **Go given (the Designer, 2026-11-17: "Fix1 build a replacement and hash check it"). (i')
+    is built, uncommitted, on 421cf41:**
+    - step.rs FIX 1's condition is now c.depth − MELEE_CCD_MARGIN ≥ CONTACT_POS_SLOP (it was
+      > −CONTACT_POS_SLOP).
+    - `landing_rests_on_the_contact` gates the 1% terrain force on all ten cases, and no FIX 1
+      firings in the 120 Hz force windows. It reports every case before failing.
+    - **Run 2026-11-17 09:27–10:01, single-core: every gate is met, and A5 doesn't move.**
+      - All ten landing cases rest in the band and carry m g exactly (41.092 N, +0.000%), with
+        no FIX 1 firings in any force window. The two 120 Hz hovers (−14.5%, 0 N) are gone.
+      - The full A5 is identical to the accepted r4 run (a5_34c4): every golden, both seam
+        SHA-256s, the 9-configuration step probe, the cube tosses, c1, and URIEL 31/31. So no
+        golden or URIEL scene depended on the snap, and there's no parity question.
+      - World tests are unchanged from r4: T5, T5b and T5c (i) fail as recorded.
+      - Heat: the logger stopped early. The readings taken were all under 75 °C.
+    - Still open: FIX 1 hard-codes world y (vel.y, pos.y), against C4's per-body gravity. It
+      now fires only on a true crush, so that is rarer, but not gone.
 - **The slope sink: most likely a test artifact, rotation discarded each step.**
   - The capsule's contact is about 0.3 m below its centre, so r_a × n ≠ 0 and part of each
     normal impulse goes into spin. A sphere's contact lies on the normal through its centre,
