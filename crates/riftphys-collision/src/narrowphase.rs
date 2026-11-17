@@ -3,6 +3,7 @@
 use riftphys_core::det::sort_key6;
 use riftphys_core::types::{Isometry, Vec3};
 use riftphys_geom::{Shape, Triangle};
+use crate::environment::Sidedness;
 
 #[derive(Copy, Clone, Debug, Default)]
 pub struct ContactPoint {
@@ -119,17 +120,17 @@ pub fn collide_shapes(
 
         // --- NEW: TRIANGLE MATH HANDLERS ---
         (Sphere { r }, Triangle(tri)) => {
-            collide_sphere_triangle(xf_a.pos, *r, tri, xf_b, contact_dist)
+            collide_sphere_triangle(xf_a.pos, *r, tri, xf_b, contact_dist, Sidedness::OneSided)
         }
         (Triangle(tri), Sphere { r }) => {
-            collide_sphere_triangle(xf_b.pos, *r, tri, xf_a, contact_dist)
+            collide_sphere_triangle(xf_b.pos, *r, tri, xf_a, contact_dist, Sidedness::OneSided)
                 .map(flip_manifold)
         }
         (Capsule { r, hh }, Triangle(tri)) => {
-            collide_capsule_triangle(xf_a, *r, *hh, tri, xf_b, contact_dist)
+            collide_capsule_triangle(xf_a, *r, *hh, tri, xf_b, contact_dist, Sidedness::OneSided)
         }
         (Triangle(tri), Capsule { r, hh }) => {
-            collide_capsule_triangle(xf_b, *r, *hh, tri, xf_a, contact_dist)
+            collide_capsule_triangle(xf_b, *r, *hh, tri, xf_a, contact_dist, Sidedness::OneSided)
                 .map(flip_manifold)
         }
         // --- ROBUST BOX-TRIANGLE ROUTING ---
@@ -668,24 +669,86 @@ fn closest_point_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
     a + ab * v + ac * w
 }
 
+/// An environment shape against a collider's shape, under the environment's triangle rule
+/// (PARITY_SPEC 3.4c). Normal A -> B (the collider toward the environment), as `collide_shapes`.
+/// Spheres and capsules on triangles follow `sidedness`; every other pair is `collide_shapes`.
+pub fn collide_env(shape: &Shape, xf: &Isometry, env_shape: &Shape, env_xf: &Isometry, sidedness: Sidedness, contact_dist: f32) -> Option<ContactManifold> {
+    match (shape, env_shape) {
+        (Shape::Sphere { r }, Shape::Triangle(tri)) => {
+            if !finite_vec3(xf.pos) || !finite_vec3(env_xf.pos) { return None; }
+            collide_sphere_triangle(xf.pos, *r, tri, env_xf, fin(contact_dist.max(0.0)), sidedness)
+        }
+        (Shape::Capsule { r, hh }, Shape::Triangle(tri)) => {
+            if !finite_vec3(xf.pos) || !finite_vec3(env_xf.pos) { return None; }
+            collide_capsule_triangle(xf, *r, *hh, tri, env_xf, fin(contact_dist.max(0.0)), sidedness)
+        }
+        _ => collide_shapes(shape, xf, env_shape, env_xf, contact_dist),
+    }
+}
+
+/// Whether (x, z) of `p` lies in the xz-projection of triangle a, b, c, with shared edges and
+/// vertices owned by exactly one of the triangles that share them (the rasteriser's top-left
+/// rule on the counter-clockwise xz winding): on a heightfield one triangle claims each column.
+fn in_xz_column(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> bool {
+    let cross2 = |o: Vec3, u: Vec3, q: Vec3| (u.x - o.x) * (q.z - o.z) - (u.z - o.z) * (q.x - o.x);
+    let (a, b, c) = if cross2(a, b, c) < 0.0 { (a, c, b) } else { (a, b, c) };
+    if cross2(a, b, c) == 0.0 { return false; }
+    let owns = |p0: Vec3, p1: Vec3| { let (dx, dz) = (p1.x - p0.x, p1.z - p0.z); dz < 0.0 || (dz == 0.0 && dx > 0.0) };
+    // Each edge's function is evaluated with its endpoints in one canonical order (and negated
+    // when traversed the other way), so the two triangles sharing an edge get exactly opposite
+    // values and rounding can't leave a point on it outside both
+    let edge = |p0: Vec3, p1: Vec3| if (p0.x, p0.z) < (p1.x, p1.z) { cross2(p0, p1, p) } else { -cross2(p1, p0, p) };
+    [(a, b), (b, c), (c, a)].iter().all(|&(p0, p1)| {
+        let e = edge(p0, p1);
+        e > 0.0 || (e == 0.0 && owns(p0, p1))
+    })
+}
+
+/// Sphere against one triangle (PARITY_SPEC 3.4c). The normal points from the sphere to the
+/// triangle (A -> B). In front of the winding's face (or two-sided): the closest point on the
+/// triangle. Behind it, per `sidedness`: `OneSided`, penetrating with -n over the face while
+/// the sphere still straddles it (-s < r), else nothing; `Column`, penetrating with -n at any depth within the
+/// triangle's xz-projection, else nothing. `TwoSided` environments orient triangles toward the
+/// centre (`query_aabb_facing`), so their centres are in front.
 fn collide_sphere_triangle(
     sphere_center: Vec3,
     sphere_r: f32,
     tri: &Triangle,
     tri_xf: &Isometry,
     contact_dist: f32,
+    sidedness: Sidedness,
 ) -> Option<ContactManifold> {
     // Transform triangle to world space
     let a = tri_xf.pos + tri_xf.rot * tri.a;
     let b = tri_xf.pos + tri_xf.rot * tri.b;
     let c = tri_xf.pos + tri_xf.rot * tri.c;
 
+    let r = fin(sphere_r.max(0.0));
+    let allowed = fin(r + contact_dist);
+    let tri_n = (b - a).cross(c - a).normalize_or_zero();
+    let s = (sphere_center - a).dot(tri_n);
+
+    if s < 0.0 && sidedness != Sidedness::TwoSided && tri_n != Vec3::ZERO {
+        // Behind the face
+        let on_plane = sphere_center - tri_n * s;
+        // OneSided (3.4c r4, the Reviewer's option (a)): behind only while the sphere still
+        // straddles the face, -s < r strictly; contact_dist is a speculative distance for an
+        // approach from the front and doesn't apply behind. (r3 used r + contact_dist, which
+        // claimed through the fillet's 10 mm web.)
+        let claims = match sidedness {
+            Sidedness::Column => in_xz_column(sphere_center, a, b, c),
+            _ => -s < r && closest_point_triangle(on_plane, a, b, c).distance_squared(on_plane) <= 1.0e-12,
+        };
+        if !claims { return None; }
+        let normal = -tri_n;
+        let mut manifold = ContactManifold { normal, ..Default::default() };
+        manifold.push(ContactPoint { position: fin_v(on_plane), normal, penetration: fin(allowed - s) });
+        return Some(manifold);
+    }
+
     let closest = closest_point_triangle(sphere_center, a, b, c);
     let delta = sphere_center - closest;
     let dist2 = delta.length_squared();
-
-    let r = fin(sphere_r.max(0.0));
-    let allowed = fin(r + contact_dist);
 
     if dist2 > allowed * allowed {
         return None;
@@ -693,10 +756,9 @@ fn collide_sphere_triangle(
 
     let dist = dist2.sqrt();
 
-    // Triangle normal (fallback if center is exactly on the triangle)
-    let tri_n = (b - a).cross(c - a).normalize_or_zero();
-    let raw_n = if dist > 1.0e-6 { delta / dist } else { tri_n };
-    let normal = norm_or(raw_n, tri_n);
+    // Sphere -> triangle; the face normal's reverse if the centre is exactly on the triangle
+    let raw_n = if dist > 1.0e-6 { -delta / dist } else { -tri_n };
+    let normal = norm_or(raw_n, -tri_n);
 
     let penetration = fin(allowed - dist);
     let position = fin_v(closest);
@@ -713,6 +775,7 @@ fn collide_capsule_triangle(
     tri: &Triangle,
     tri_xf: &Isometry,
     contact_dist: f32,
+    sidedness: Sidedness,
 ) -> Option<ContactManifold> {
     let (a_w, b_w) = capsule_segment_world(cap_xf, cap_hh);
 
@@ -723,7 +786,7 @@ fn collide_capsule_triangle(
     let mut best_m: Option<ContactManifold> = None;
 
     for p in test_points {
-        if let Some(m) = collide_sphere_triangle(p, cap_r, tri, tri_xf, contact_dist) {
+        if let Some(m) = collide_sphere_triangle(p, cap_r, tri, tri_xf, contact_dist, sidedness) {
             if best_m.is_none() || m.points[0].penetration > best_m.as_ref().unwrap().points[0].penetration {
                 best_m = Some(m);
             }

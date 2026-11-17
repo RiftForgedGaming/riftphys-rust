@@ -278,8 +278,20 @@ fn t5c_case(label: &str, hz: f32, stacks: &[(f32, &[f32])]) -> Vec<Option<f32>> 
         }
         let end = (win + 1) as f32 * 60.0 * dt;
         for (s, (_, masses)) in stacks.iter().enumerate() {
-            let share = acc[s].iter().map(|a| if a[2] > 0.0 { a[1] / a[2] } else { 0.0 }).fold(f64::MIN, f64::max);
+            // |share| (2026-11-17): the shock pass can lower an earlier impulse, so a share can be
+            // negative, and it mustn't pass as more settled than zero
+            let share = acc[s].iter().map(|a| if a[2] > 0.0 { (a[1] / a[2]).abs() } else { 0.0 }).fold(f64::MIN, f64::max);
+            // Diagnosis (the Reviewer, 2026-11-17): every box's pose and which pairs carried contact
+            let poses: Vec<String> = bodies[s].iter().map(|&b| { let p = w.get_body_pose(b); let r = p.rot; format!("({:+.4}, {:+.4}, {:+.4}) rot ({:+.3}, {:+.3}, {:+.3}, {:+.3})", p.pos.x, p.pos.y, p.pos.z, r.x, r.y, r.z, r.w) }).collect();
+            let carried: Vec<bool> = acc[s].iter().map(|a| a[2] > 0.0).collect();
+            println!("T5c {} window ending {:.2} s, stack {}: largest share {:.4}%, pairs carrying contact {:?}, poses {}", label, end, s, share * 100.0, carried, poses.join(" "));
             if share > 0.005 { continue; }
+            // Premise (the Reviewer, 2026-11-17, after (i)'s fail; no criterion changed): a pair with
+            // no contact isn't settled, it's gone. The test's island is the stack as built; W1.4 itself
+            // builds the island from contacts.
+            if let Some(k) = carried.iter().position(|&c| !c) {
+                panic!("T5c {}: premise broken: stack {} pair {} carried no contact in the window ending {:.2} s; poses {}", label, s, k, end, poses.join(" "));
+            }
             for k in 0..masses.len() {
                 let load: f32 = masses[k..].iter().sum::<f32>() * G;
                 let f = (acc[s][k][0] / 60.0 / dt as f64) as f32;
@@ -295,10 +307,26 @@ fn t5c_case(label: &str, hz: f32, stacks: &[(f32, &[f32])]) -> Vec<Option<f32>> 
     first
 }
 
+// One test per case (the Reviewer, 2026-11-17), so an assert in one can't hide the others.
 #[test]
-fn t5c_island_settled_rule() {
+fn t5c_i_three_stack_60hz() {
     t5c_case("(i) 1/100/1000 kg at 60 Hz", 60.0, &[(0.0, &[1.0, 100.0, 1000.0])]);
+}
+
+/// (iv), pre-registered 2026-11-17 before any run: (i)'s stack at 240 Hz, to widen W1.4 r2's
+/// scope to three-high.
+#[test]
+fn t5c_iv_three_stack_240hz() {
+    t5c_case("(iv) 1/100/1000 kg at 240 Hz", 240.0, &[(0.0, &[1.0, 100.0, 1000.0])]);
+}
+
+#[test]
+fn t5c_ii_pair_120hz() {
     t5c_case("(ii) 1000:1 at 120 Hz", 120.0, &[(0.0, &[1.0, 1000.0])]);
+}
+
+#[test]
+fn t5c_iii_light_beside_heavy_240hz() {
     let f = t5c_case("(iii) 1:1 beside 1000:1 at 240 Hz", 240.0, &[(2.0, &[1.0, 1.0]), (-2.0, &[1.0, 1000.0])]);
     let (light, heavy) = (f[0].unwrap(), f[1].unwrap());
     assert!(light <= heavy || light <= 0.5, "T5c (iii): the 1:1 island settled at {:.2} s, after the 1000:1 island ({:.2} s)", light, heavy);

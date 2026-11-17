@@ -45,6 +45,8 @@ impl Heightfield {
 }
 
 impl SpatialEnvironment for Heightfield {
+    fn sidedness(&self) -> crate::environment::Sidedness { crate::environment::Sidedness::Column }
+
     fn query_aabb(&self, aabb: &Aabb, out_buffer: &mut Vec<EnvCollider>) {
         // A heightfield needs at least a 2x2 grid of vertices to form 1 cell (2 triangles)
         if self.cols < 2 || self.rows < 2 { return; }

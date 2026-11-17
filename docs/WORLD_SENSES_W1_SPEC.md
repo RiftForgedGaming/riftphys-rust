@@ -314,3 +314,90 @@ can't confirm it):
   - Each case has a settled window before 5 s.
   - In (iii), the 1:1 pair has a settled window before the 1000:1 pair does, or by 0.5 s.
 - If T5c passes, W1.4 r2 still needs the Designer's sign-off, and "heavy" stays off until then.
+
+**T5c: ran 2026-11-17, out of order, and failed at case (i).**
+- It ran inside the A5 world-test sweep (07:41), before the slope diagnostics the Reviewer's
+  order put first, because it wasn't marked `#[ignore]`. Its criteria were fixed before the
+  run.
+- (i) failed: "stack 0 window ending 3.00 s is settled (largest share 0.0000%) but pair 0 reads
+  9.81 N against 10800.81".
+  - Pair 0, the ground under the 1 kg box, reads exactly that box's own weight. The 100 and
+    1000 kg boxes are probably no longer on it (the stack fell or squeezed out). Not diagnosed.
+- (ii) and (iii) didn't run: the assert stops at (i).
+- **The Reviewer's ruling (2026-11-17):**
+  - The out-of-order run counts: its criteria were fixed first. The order deviation is process,
+    not integrity.
+  - (i) is a **failed case**, not an invalid scenario, unless the diagnosis shows a setup error.
+    Three 0.2 m cubes stacked exactly are stable in reality for any masses, so if the stack came
+    apart, the physics failed. The ground is a body, so FIX 1 isn't involved. A squeeze-out joins
+    T5's shock-pass finding as a solver item.
+- **Test defect, fixed after the fail without touching a criterion:**
+  - A pair with no contacts read share 0 and so counted as settled. With the upper boxes gone,
+    the window passed as settled, and pair 0 read only the 1 kg box's weight: a misleading fail.
+  - Now, in any window the test treats as settled, every pair must carry contact. Otherwise it
+    fails with "premise broken", plus the box poses.
+  - This makes no pass more likely.
+  - The test takes the island from the stack as built. **The real W1.4 rule must build the
+    island from contacts**, as W1.4 r2 defines it.
+- **Structure:** one test per case (`t5c_i_three_stack_60hz`, `t5c_ii_pair_120hz`,
+  `t5c_iii_light_beside_heavy_240hz`), so one assert can't hide the others. Each window logs
+  every box's pose and which pairs carried contact, for the diagnosis.
+- (ii) and (iii) run now with the premise check: pre-registered, unseen and independent of (i).
+  "Heavy" stays off.
+
+**T5c results with the premise check (2026-11-17 08:44, one test per case):**
+- **(i) fails, a topple.** It's not a setup error: the cubes start touching at y 0.1, 0.3,
+  0.5 with no overlap, and pair 0 reads the 1 kg box's weight.
+  - By 1.00 s the 100 kg box is at x +0.121, tilted about 14° about z, and the 1000 kg box at
+    x +0.218.
+  - By 2.00 s both lie on the ground, turned 90°.
+  - The 1 kg base stays near x −0.04. It's a symmetry break toward +x under 1100:1 at 60 Hz,
+    not a squeeze-out.
+  - It's a solver finding beside T5's.
+- **(ii) passes.** The 1000:1 pair at 120 Hz first settles in the window ending 3.50 s
+  (largest share 0.24%). Every settled window to 20 s reads within 1%, and both pairs carry
+  contact throughout.
+- **(iii) passes.** At 240 Hz the 1:1 island settles at 0.25 s and the 1000:1 island at 1.50 s
+  (0.44%). The light island is first, and every settled window is within 1%.
+- So T5c doesn't pass as a whole. "Heavy" stays off. Whether W1.4 r2 can be judged on (ii) and
+  (iii), with (i) a solver item, is the Reviewer's ruling, then the Designer's sign-off.
+
+**The Reviewer's ruling on T5c and W1.4 r2 (2026-11-17):**
+- (i) is a solver finding beside T5's: a symmetry-break topple at 1100:1 and 60 Hz, starting in
+  the first second, with the base staying put. No fix now.
+- (i) didn't falsify the rule. While the stack was intact its shares were high (80% at 1 s), so
+  the rule correctly withheld readings. After the topple the premise was gone.
+- (ii) and (iii) confirm the rule on unseen data, including the boundary that matters: a heavy
+  island doesn't veto a light one.
+- **W1.4 r2 is ready for the Designer's sign-off, scoped:**
+  - confirmed on two-high stacks up to 1000:1 at 120 and 240 Hz;
+  - three-high untested, because the solver can't hold 1/100/1000 at 60 Hz.
+- **Its conditions:**
+  - islands built from contacts;
+  - no weight word from a body FIX 1 snapped that step;
+  - no word from an island whose shock share exceeds 0.5%.
+- "Heavy" stays off until the Designer signs it off.
+- **Negative shares, by design:** the shock pass stores shock_impulse = new − old for each
+  contact (solver.rs), so it can lower an impulse accumulated earlier. A share can then be
+  negative.
+  - The rule compares |share|, so a negative share never passes as more settled than zero. This
+    makes no pass more likely.
+  - The T5c test now does the same.
+  - In T5c's data the most negative share was −0.0001%, so no result changes.
+- **T5c (iv), pre-registered before any run, to widen the scope to three-high:**
+  - a 1, 100, 1000 kg stack, heaviest on top, at 240 Hz;
+  - T5c's criteria and premise check.
+- **(iv) passes (2026-11-17 08:48).** The stack stays intact and first settles in the window
+  ending 2.00 s (largest share 0.45%). Every settled window to 20 s reads within 1%. So W1.4
+  r2's confirmed scope is two-high up to 1000:1 at 120 and 240 Hz, and three-high
+  (1/100/1000) at 240 Hz. The 60 Hz three-high stack topples (i), a solver item.
+
+**Terrain readings under FIX 1 (2026-11-17; PARITY_SPEC 3.4c, the FIX 1 item).**
+- step.rs's terrain grounding snap (FIX 1) can hold a body with no contact force. A sphere
+  resting 2.9 mm above the field at 120 Hz reads 0.000 N, and a 10 m/s landing at 120 Hz reads
+  −14.5%.
+- Until FIX 1 is fixed, a body's terrain readings (`normal_force`, `contact_force`, its terrain
+  contacts' `normal_impulse()`) are untrustworthy in any step where FIX 1 held it.
+- `World::grounding_snapped(body)` says so. W1.4 carries it as a per-body `snapped` flag, and
+  the narrator gives no weight or force word from a snapped body's terrain readings.
+- The landing's terrain-force gate (PARITY_SPEC 3.4c) is a known fail until the fix.

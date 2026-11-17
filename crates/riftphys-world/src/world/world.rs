@@ -407,6 +407,15 @@ pub struct World {
     pub(super) last_contact_impulse: Vec<Vec3>,
     /// Friction patches of the last step (W1.2)
     pub last_frame_patches: Vec<PatchReport>,
+    /// Bodies step.rs's FIX 1 (the terrain grounding snap) held last step, in body order.
+    /// Read-only: a snapped body's support came partly from the snap, not the contact, so its
+    /// terrain force readings are untrustworthy that step (PARITY_SPEC 3.4c, FIX 1 item)
+    pub(super) grounding_snaps: Vec<u32>,
+    /// The vel.y FIX 1 zeroed for each body in `grounding_snaps`, same order (negative, m/s)
+    pub(super) grounding_snap_vy: Vec<f32>,
+    /// The pos.y change FIX 1 reverted for each body in `grounding_snaps` (new - old, m): a
+    /// position correction, separate from the momentum in `grounding_snap_vy`
+    pub(super) grounding_snap_dy: Vec<f32>,
 
     /// RIFTENGINE_BACKEND_SPEC configuration, not carried state (outside `hash_carried`):
     /// C1, whether solver batches and the narrowphase may use rayon's global pool
@@ -534,6 +543,9 @@ impl World {
             last_normal_impulse: vec![0.0; bodies],
             last_contact_impulse: Vec::new(),
             last_frame_patches: Vec::new(),
+            grounding_snaps: Vec::new(),
+            grounding_snap_vy: Vec::new(),
+            grounding_snap_dy: Vec::new(),
             parallel: true,
             env_filters: Vec::new(),
             sensor_events: Vec::new(),
@@ -620,6 +632,22 @@ impl World {
     /// C5: approaches faster than this (m/s) bounce. Default 1 m/s; Bullet's is 0.2.
     pub fn set_restitution_threshold(&mut self, v: f32) { self.restitution_threshold = v.max(0.0); }
     pub fn restitution_threshold(&self) -> f32 { self.restitution_threshold }
+
+    /// Whether FIX 1, the terrain grounding snap, held this body last step. Its terrain readings
+    /// (`normal_force`, `contact_force`) don't show all of its support then.
+    pub fn grounding_snapped(&self, body: BodyId) -> bool { self.grounding_snaps.binary_search(&body.0).is_ok() }
+    /// The bodies FIX 1 held last step, ascending.
+    pub fn grounding_snaps(&self) -> &[u32] { &self.grounding_snaps }
+    /// The downward vel.y FIX 1 zeroed for this body last step (m/s, negative), if it fired:
+    /// m |vy| is the impulse the snap supplied in place of a contact.
+    pub fn grounding_snap_vy(&self, body: BodyId) -> Option<f32> {
+        self.grounding_snaps.binary_search(&body.0).ok().map(|k| self.grounding_snap_vy[k])
+    }
+    /// The pos.y change FIX 1 reverted for this body last step (new - old, m), if it fired. A
+    /// nonzero value with a small `grounding_snap_vy` is a hover held by position alone.
+    pub fn grounding_snap_dy(&self, body: BodyId) -> Option<f32> {
+        self.grounding_snaps.binary_search(&body.0).ok().map(|k| self.grounding_snap_dy[k])
+    }
 
     /// W1.3: the net contact force on a body last step, physical normal plus friction (N).
     pub fn contact_force(&self, body: BodyId, dt: f32) -> Vec3 { self.last_contact_impulse.get(body.0 as usize).copied().unwrap_or(Vec3::ZERO) / dt }

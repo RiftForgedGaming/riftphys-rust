@@ -35,7 +35,7 @@ impl World {
         let ray_end = origin + dir * max_d;
         let query = Aabb::new(origin.min(ray_end), origin.max(ray_end));
         let mut env_buffer = Vec::with_capacity(64);
-        for env in &self.environments { env.query_aabb(&query, &mut env_buffer); }
+        for env in &self.environments { env.query_aabb_facing(&query, origin, &mut env_buffer); }
         for env_col in env_buffer {
             if let Some((t, n)) = ray_shape(&env_col.shape, &env_col.transform, origin, dir, max_d) {
                 if best.map_or(true, |(bt, _, _)| t < bt) { best = Some((t, usize::MAX, n)); }
@@ -89,7 +89,7 @@ impl World {
         for (ei, env) in self.environments.iter().enumerate() {
             let (eg, em) = self.env_filter(ei);
             if (eg & mask) == 0 || em == 0 { continue; }
-            env.query_aabb(&query_aabb, &mut env_buffer);
+            env.query_aabb_facing(&query_aabb, origin, &mut env_buffer);
         }
 
         let ray_obj = riftphys_geom::Ray::new(origin, dir);
@@ -166,12 +166,14 @@ impl World {
                 &cap_shape, &cap_xf, &c.shape, &body_xf, 0.0
             ) {
                 if manifold.len > 0 {
+                    // Every sweep hit's normal points from the hit surface toward the caster, as the
+                    // T > 0 hits below (point = centre - n r); collide_shapes gives caster -> hit
                     return Some(SweepHit {
                         body: c.body,
                         toi: 0.0,
                         started_overlapping: true,
                         point: manifold.points[0].position,
-                        normal: manifold.normal,
+                        normal: -manifold.normal,
                     });
                 }
             }
@@ -180,23 +182,25 @@ impl World {
         // Check environment at T=0
         let start_aabb = riftphys_geom::aabb_of(&cap_shape, &cap_xf);
         let mut env_buffer = Vec::with_capacity(32);
+        // Each environment's own triangle rule (PARITY_SPEC 3.4c), as the step uses
         for (ei, env) in self.environments.iter().enumerate() {
             if !env_passes(ei) { continue; }
-            env.query_aabb(&start_aabb, &mut env_buffer);
-        }
-
-        for env_col in &env_buffer {
-            if let Some(manifold) = riftphys_collision::narrowphase::collide_shapes(
-                &cap_shape, &cap_xf, &env_col.shape, &env_col.transform, 0.0
-            ) {
-                if manifold.len > 0 {
-                    return Some(SweepHit {
-                        body: TERRAIN_HIT_BODY,
-                        toi: 0.0,
-                        started_overlapping: true,
-                        point: manifold.points[0].position,
-                        normal: manifold.normal,
-                    });
+            let sidedness = env.sidedness();
+            env_buffer.clear();
+            env.query_aabb_facing(&start_aabb, from, &mut env_buffer);
+            for env_col in &env_buffer {
+                if let Some(manifold) = riftphys_collision::narrowphase::collide_env(
+                    &cap_shape, &cap_xf, &env_col.shape, &env_col.transform, sidedness, 0.0
+                ) {
+                    if manifold.len > 0 {
+                        return Some(SweepHit {
+                            body: TERRAIN_HIT_BODY,
+                            toi: 0.0,
+                            started_overlapping: true,
+                            point: manifold.points[0].position,
+                            normal: -manifold.normal,
+                        });
+                    }
                 }
             }
         }
@@ -241,7 +245,7 @@ impl World {
         let sweep_aabb = Aabb::new(min_bound, max_bound);
 
         env_buffer.clear();
-        for (ei, env) in self.environments.iter().enumerate() { if env_passes(ei) { env.query_aabb(&sweep_aabb, &mut env_buffer); } }
+        for (ei, env) in self.environments.iter().enumerate() { if env_passes(ei) { env.query_aabb_facing(&sweep_aabb, from, &mut env_buffer); } }
 
         for env_col in env_buffer {
             let env_aabb = riftphys_geom::aabb_of(&env_col.shape, &env_col.transform);

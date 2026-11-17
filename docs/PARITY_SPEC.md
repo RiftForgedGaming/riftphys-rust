@@ -1862,8 +1862,281 @@ golden shows the seam never takes a sphere centre behind a triangle.
   against a single triangle and a two-triangle quad, in both argument orders; the same for a
   capsule; terrain and seam goldens.
 
-**Design r1 (2026-11-16, for review before building; the prerequisite of RIFTENGINE_BACKEND_SPEC
-C6).**
+**r3 built (2026-11-16): it failed C's seam acceptance on the fillet joints.**
+- The C1–C5 + W1 build is unchanged, and 3.4c r3 is on top of it, uncommitted. A5 on that build:
+  - every golden, both V-joint seam SHA-256s, the cubes, M1/M1b/M2 and the butt and V seam
+    probes are identical;
+  - the fillet seam probes end early: line cad0d86486de7993 (1,455 lines) → ebb278bc2426a9c7
+    (130), ring b804b8a6a3bf1ddd (3,247) → 31295abab344d964 (27);
+  - URIEL is 30/31 (`teacher_tracks_and_floor_does_not`, Fillet: "collided").
+- **Cause** (the Reviewer, confirmed in the code):
+  - r3's OneSided behind rule claimed through the fillet's 10 mm web. A torch sample beside the
+    web's +lat face is 10 mm behind its −lat face, within r3's cutoff r + contact_dist.
+  - Its depth then always passes `Arm::contacts`' TOUCH filter. On eee2217 the same far face was
+    a speculative contact about 2 mm short, which the filter dropped.
+- The landing pre-run on eee2217 failed as intended:
+  - centres 0.0550 and 0.2550 against the bands at 0.100 and 0.300 ± 0.005;
+  - terrain force 0.000 N against 41.092 N.
+
+**r4 (2026-11-16, the Reviewer's ruling, option (a)): OneSided claims behind only while the sphere
+still straddles the face, −s < r (strict), with no contact_dist behind.**
+- contact_dist is a speculative distance for approaching from the front.
+- **Limitation, recorded:** for a solid of thickness T, the far face starts claiming at depth
+  d = T − r into the near face. It out-depths the near face (r + T − d against r + d) while
+  d < T/2. So a wrong-way push exists only when T < 2r.
+  - The fillet is such a case (T 10 mm, 2r 16 mm, the band d = 2–5 mm). URIEL is unaffected,
+    since any near-face contact already ends its episode.
+  - A dynamic body against OneSided geometry thinner than 2r should use TwoSided, or option (c)
+    (the nearest front face wins), which isn't built.
+- Why not (b), strict one-sided: a dynamic body whose centre crosses a face would lose all
+  contact with it and fall through thin geometry.
+- **Tests, pre-registered before the run:**
+  - **A 10 mm plate, r 8 mm:** a sphere at d = −1, 0, 1 and 1.9 mm into the near face; only the
+    near face reports.
+  - **A plate 2r thick:** for d from 0 up to (not including) T/2, the far face never out-depths
+    the near face.
+  - **r1's intent kept:** a sphere whose centre is behind a single face by less than r is pushed
+    out to the front.
+  - The depth series now expects OneSided behind contacts only at −s < r (r/2 yes; r, 2r, 20r
+    no).
+- **Acceptance:** C's, unchanged. The full A5 rerun must give:
+  - fillet line and ring completion counts identical to eee2217's;
+  - URIEL 31/31;
+  - everything else identical as before.
+  - Seam hashes may move, and are reported.
+- **Sweeps, with r4:**
+  - The T = 0 environment check uses each environment's own sidedness through `collide_env`, as
+    the step does.
+  - Every sweep hit's normal is now surface → caster, the T > 0 convention: the T = 0 body and
+    environment hits are negated. This is a behaviour change, recorded in
+    RIFTENGINE_BACKEND_SPEC.
+- **Landing amendment (2026-11-16, after a test-design error).**
+  - The 20 m/s drop reads its rest at the analytic settle time + 1 s. Simply 6 s for every case,
+    then the force window.
+  - The Reviewer's analytic run: Steel–Concrete e = 0.5, threshold 1 m/s; from 0.6 m at −20 m/s
+    the sphere rests at about 4.02 s, and the 10 m/s case at about 2.05 s. The test read its
+    position at 3.0 s, not 2 s.
+  - The 3 s numbers stay on the record. At 3.0 s the analytic centre is 0.6378 against 0.6376
+    measured, an observation, not a gate.
+  - The lowest centre (0.1855) comes from W6's time-of-impact bounce at 0.333 m per step, not a
+    ghost bounce.
+- **Capsule on the slope: diagnose before changing anything.**
+  - The 7.1 mm sink is real: the gate understates penetration on a slope.
+  - Report the x, z and triangle at the worst step, with the contact normals there; the same run
+    at 120 and 240 Hz; and a sphere (r 0.1) in place of the capsule.
+  - The Reviewer's hypothesis: speculative-contact linearisation at concave folds. Then the
+    Reviewer rules.
+
+**r4 run (2026-11-17, c34_triangle_test; accepted by the Reviewer).**
+- Pass: the 10 mm plate (near face 0.0070 / 0.0080 / 0.0090 / 0.0099 at d = −1, 0, 1, 1.9 mm;
+  far face never), the 2r plate, the single-face push-out (−0.050 → +0.5228 in 1 s), the depth
+  series, one triangle per column (841 points), and every gated landing case.
+- Fail, unchanged: the capsule on the slope (worst sink 0.0071 m), waiting on its diagnostics.
+- C's acceptance (the fillet completion counts, URIEL 31/31) stays open until the full A5 rerun.
+- **A5 rerun (2026-11-17 07:41–08:14, master 8edbdef + the r4 tree with the FIX 1 recorders):
+  C's acceptance is met.**
+  - The fillet seams finish as before 3.4c, with the same hashes: line cad0d86486de7993
+    (1,455 lines), ring b804b8a6a3bf1ddd (3,247 lines).
+  - The whole 9-configuration step probe, every golden, both seam JSONL SHA-256s and the cube
+    tosses are identical to the accepted C1–C5 + W1 build. No seam hash moved.
+  - URIEL is 31/31. The recorders are neutral.
+  - World tests: as the r4 run above, plus T5 and T5b (recorded fails) and T5c (W1 §7).
+- Seen in the landing run, outside its gates: at 120 Hz the 10 m/s cases read −14.5% terrain
+  force (sphere 35.136 N, capsule 35.122 N against 41.092 N), and the 20 m/s cases 0.000 N at
+  centres 0.1029 and 0.3029.
+
+**FIX 1 item (MEDIUM-HIGH, registered 2026-11-17, the Reviewer's ruling): support with no
+contact force.**
+- **FIX 1** (step.rs, after stage 6): a body counts as on the ground when any rigid terrain
+  contact has a gap under the slop, c.depth − MELEE_CCD_MARGIN > −CONTACT_POS_SLOP. Then, if
+  vel.y < 0, it sets vel.y = 0 and restores pos.y from the old pose.
+  - Only rigid contacts count (`contact_pair_props(c).stiffness <= 0.0`). Compliant terrain
+    never snaps, so there's no FIX 1 effect to look for there.
+- **The mechanism, by reading the code:**
+  - A tail bounce ends 2.9 mm above the contact, inside the 5 mm band.
+  - The speculative row absorbs approaches up to gap/dt (0.35 m/s at 120 Hz), so it applies no
+    impulse against one step's g dt (0.08 m/s).
+  - FIX 1 then zeroes the velocity and restores the height. The body hovers at 0.1029 / 0.3029
+    with 0.000 N, indefinitely.
+  - The −14.5% is probably a partial case, some steps supported by the snap; to be confirmed.
+- **Why it matters:**
+  - It falsifies W1's terrain readings (`normal_force`, `contact_force`).
+  - It hard-codes world y, against C4's per-body gravity.
+- **Gate, registered after being seen:** the landing's 1% terrain-force gate now applies to
+  every case, both rates and every speed. It is a **known fail awaiting the fix**, not a pass
+  target.
+- **Diagnostics, changing no behaviour** (`fix1_landing_diagnostics`, ignored):
+  - the four 120 Hz cases, with the 60 Hz ones as controls;
+  - FIX 1 firings during the settle and in the 60-step force window;
+  - each firing's zeroed vel.y, raw impulse, shock and gap;
+  - the deficit, m g dt n − Σ normal_impulse, against the snap's exact impulse Σ m |vy|;
+  - firings × m g dt beside it, an upper estimate that over-counts partly loaded steps.
+  - Confirmed if the exact snap impulse accounts for the deficit; the Reviewer judges on it.
+  - Σ m |vy| is the momentum removed. The position revert costs none, so the firings that
+    reverted a nonzero dy (with Σ |dy|) are reported beside it: a hover held by position alone
+    shows there.
+  - The slope diagnostics also count FIX 1 firings, and report whether it fired at the worst
+    step: the capsule is driven downhill, and FIX 1 fires whenever vel.y < 0 near terrain.
+- **Flag, neutral:** `World::grounding_snapped(body)` and `grounding_snaps()` report the bodies
+  FIX 1 held last step. `grounding_snap_vy(body)` gives the downward vel.y it zeroed, and
+  `grounding_snap_dy(body)` the pos.y change it reverted. They're written only where FIX 1 already acts and are read-only, so the
+  r4 A5 rerun covers them. WORLD_SENSES §7 uses the flag.
+- **Fix candidates, in order, each through the full A5:**
+  - (i) FIX 1 fires only for a body whose terrain contact carried normal impulse this step
+    (acc_jn > 0);
+  - (ii) remove FIX 1. It was the workaround for terrain that gave no push, and 3.4c makes
+    terrain push. Goldens or URIEL are expected to move under (ii), so (i) is tried first.
+- **Order:** the r4 A5 rerun first, then these diagnostics, then the slope diagnostics, then
+  T5c.
+
+**Diagnostics run (2026-11-17 08:44, single-core, the r4 tree):**
+- **FIX 1 confirmed exactly.** In every 120 Hz landing case the snap's impulse, Σ m |vy|, is
+  100.0% of the force deficit.
+  - From 10 m/s: a 0.10 mm hover, with the contact carrying 85.5% (17.568 of 20.546 N s over
+    the window) and the snap the rest. FIX 1 fires on 60 of 60 steps, zeroing −0.0119 m/s and
+    reverting 0.099 mm each step.
+  - From 20 m/s: a 2.87 mm hover, the contact carrying nothing. The snap zeroes g dt
+    (0.0818 m/s) and reverts 0.341 mm each step.
+  - Sphere and capsule agree to four digits.
+  - At 60 Hz, FIX 1 doesn't fire in the force window, and the contact carries m g exactly.
+  - Firings × m g dt reads up to 690%: the upper estimate over-counts, as expected.
+- **The slope sink isn't FIX 1.**
+  - The capsule's 60 Hz worst step (0.0071 m at x 1.830, z 3.505, cell 1,3 triangle 2) had no
+    FIX 1 firing, and FIX 1 fired on none of the 269 measured steps. One contact: normal
+    (+0.196, −0.979, −0.049) A → B, penetration 0.0091 m.
+  - At 120 and 240 Hz the worst sink is 0.0051 and 0.0049 m, on cell 3,3, near the slop.
+  - The sphere never sinks: worst −0.0006, −0.0003, −0.0002 m.
+  - So the sink is capsule-specific and rate-dependent. A sphere forced through cell 1,3 would
+    be the clean control (not run). The Reviewer rules.
+
+**The Reviewer's rulings on the diagnostics (2026-11-17):**
+- **FIX 1 candidate (i) is dropped.**
+  - Why it fails: the 10 m/s hover's 85.5% is the speculative row. Its gap absorbs gap/dt =
+    0.10 mm × 120 = 0.012 m/s of each step's g dt = 0.0818 m/s, so the contact supplies
+    85.4%.
+  - The contact carried 0.2928 there, so an "acc_jn > 0" condition would still fire; (i) fixes
+    only the 20 m/s case.
+- **Candidate (i'), registered:** FIX 1 fires only on true penetration beyond the slop,
+  c.depth − MELEE_CCD_MARGIN ≥ +CONTACT_POS_SLOP, the original "crushed into the floor"
+  intent. (ii), removal, stays the alternative.
+- **Pre-registered for either candidate, before any run:**
+  - the 1% terrain-force gate on all ten landing cases;
+  - for (i'), no FIX 1 firings in the 120 Hz force windows;
+  - the full A5.
+  - If A5 moves, a golden or URIEL scene depended on the snap. The report names which, and
+    the work stops there: it is a parity question for the Designer (P4/P5 may need
+    re-measuring), not one to absorb.
+  - Built and run only on the Designer's go.
+- **The slope sink: most likely a test artifact, rotation discarded each step.**
+  - The capsule's contact is about 0.3 m below its centre, so r_a × n ≠ 0 and part of each
+    normal impulse goes into spin. A sphere's contact lies on the normal through its centre,
+    so it doesn't.
+  - At the 60 Hz worst step: |r_a × n|² / I ≈ 0.00163 / 0.0168 ≈ 0.097, against 1/m = 0.239.
+    So about 29% of the push-out goes into rotation.
+  - The test then zeroes the angular velocity and resets the rotation every step, so the
+    push-out is under-applied. That's worse on steeper cells and at larger steps.
+  - **Registered:** the same test with the capsule's rotation locked, the gate unchanged (sink
+    ≤ slop + 1 mm). The lock is a very large finite inertia, 1e9 kg m² (inverse 1e-9, against
+    1/m = 0.239).
+    - Not an infinite one: `World::add_body` reads a non-finite determinant as "no inertia", and
+      `Bodies::add` then falls back to diag(inv_mass). A body given infinite inertia to lock
+      rotation gets diag(1/m) instead: MEDIUM, RIFTENGINE_BACKEND_SPEC §6c. A rotation-locked capsule is how
+    character capsules are used. The original fail stays on record.
+  - If it still sinks: back to the linearisation hypothesis, with a sphere control forced
+    through cell 1,3.
+  - **Run 2026-11-17 08:48: the rotation-locked capsule passes, worst sink 0.0000 m** (it
+    crossed to x 5.33, through cell 1,3). The original, rotation free, fails as recorded:
+    0.0071 m, to x 5.66.
+    - So the sink was the test's, not the contact's: rotation thrown away each step.
+    - The shorter crossing fits friction no longer being partly taken up as spin.
+  - **The Reviewer's ruling (2026-11-17): 3.4c's slope item is closed.**
+    - The rotation-locked test is now the gate, with the pre-registered criterion unchanged.
+    - The rotation-free original is `#[ignore]`, with its 0.0071 m and the artifact explanation
+      kept on record.
+    - The inertia finding becomes a MEDIUM gap item, RIFTENGINE_BACKEND_SPEC §6c, built with
+      G.
+
+**Parked (LOW): push-out leaves momentum.**
+- The single-face push-out exits at about 0.57 m/s from a start 150 mm deep (r + cd + 50 mm).
+- Before calling it 3.4c's: the same start against a static box with no triangle. If that also
+  exits fast, it is the solver's depth-bias velocity, and it joins W1's T5 shock-pass finding
+  as one "position correction leaves momentum" item.
+- Not a gate, and not before the A5 rerun.
+
+**Design r3 (2026-11-16; r2 reviewed by the RiftPhys Reviewer, who accepted it for building once
+these changes are in, without a further review).** r3 changes, over r2 below:
+- **A'. Three sidedness modes, with r1's rule as the default** (replacing r2's "Column, the
+  default for the existing terrain").
+  - `OneSided`, the trait default: r1's rule, by the winding, with the r + contact_dist cutoff.
+    This covers the seam workpiece, a triangle ribbon whose v-groove and fillet walls are steep
+    (AT_REST_SPEC:404: it winds outward), and any environment not listed below. Its behaviour
+    doesn't change except for the A → B fix.
+  - `Column`: declared only by the two heightfield types (riftphys-collision `Heightfield`,
+    riftphys-terrain `HeightField`).
+    - Per triangle, with no global lookup: the centre's (x, z) inside the triangle's
+      xz-projection and the centre below its plane → penetrating, at any depth, with −n_face.
+    - On a heightfield exactly one triangle claims each (x, z). **Shared edges are half-open:**
+      a point on an edge belongs to the triangle for which it is on the closed side of the
+      barycentric test (u ≥ 0, v ≥ 0, u + v < 1). So a centre over an edge gets one contact, not
+      two.
+  - `TwoSided`: `TriMeshEnvironment` (C6), with `query_aabb_facing` as r2's B.
+  - The voxel environments return boxes, which the triangle rules don't touch.
+- **F. Landing, tightened so that FIX 1 can't satisfy it** (replacing r1's Landing). FIX 1 is
+  step.rs's terrain grounding snap, and today it holds a sphere 45 mm deep with zero contact
+  impulse.
+  - A 0.1 m sphere and a capsule (r 0.1, hh 0.2), dropped 0.5 m onto the flat field at 60 Hz:
+    - the resting centre is at r ± CONTACT_POS_SLOP (0.100 ± 0.005; the capsule at
+      0.300 ± 0.005);
+    - the terrain contacts' `normal_impulse()` mean over the 60 steps after 1 s equals m·g
+      within 1%. This also tests W1's reading on terrain.
+  - Run on today's code first, and record the fail, to show the criterion discriminates.
+  - The 10 m/s and 20 m/s drops, and the walking capsule, keep r1's form, but must also end at
+    rest within the same band.
+  - FIX 1 stays untouched in 3.4c. It hard-codes world y (vel.lin.y, pos.y), which matters for
+    C4's gravity overrides on terrain. That is a later item.
+- **C'. The seam hash may move** (replacing r2's C wording):
+  - the default teacher episode had no terrain contacts;
+  - contacts are counted across the golden's 20 episodes, line and ring, before and after;
+  - the acceptance stays as r2 set it.
+
+**Design r2 (2026-11-16, r1 reviewed by the RiftPhys Reviewer; superseded where r3 says so).**
+r2 changes:
+- **A. Heightfields use the column, with no depth cutoff** (replacing r1's item 2).
+  - A heightfield is solid below its surface.
+  - A sphere's or capsule sample's centre below h(x, z) penetrates, at any depth. The normal is
+    −n of the triangle under (x, z), found by the vertical cell lookup, not by projecting along
+    n_face (on a slope or crease that can land outside both of a cell's triangles).
+  - The penetration is r + contact_dist + the perpendicular depth below that triangle's plane.
+  - Above the surface, today's closest-point rule applies.
+  - The environment gives the rule: `SpatialEnvironment` gains
+    `fn sidedness(&self) -> Sidedness`, either `Column` (heightfields, the default for the
+    existing terrain) or `TwoSided` (meshes).
+  - The world's environment path passes it to a new `collide_env(shape, pose, env_col,
+    sidedness, contact_dist)`. `collide_shapes` for body pairs is unchanged.
+- **B. Meshes orient against a point the caller gives** (replacing r1's item 3).
+  - A new `query_aabb_facing(aabb, point, out)`, with `query_aabb` unchanged, returns each
+    triangle wound to face `point`.
+  - The point is the collider's shape centre for contacts, and the origin for rays and sweeps.
+    r1's query-box centre was wrong for rays and sweeps, whose boxes span the whole cast: a
+    ground probe from 0.5 m above a floor to 2 m below would have hit a downward-facing floor.
+  - A mesh keeps r1's r + contact_dist cutoff for a centre behind a triangle. Facing the centre
+    makes that case arise only for a centre exactly in a plane.
+- **C. The seam hash will very likely move; its acceptance is set now.**
+  - The torch capsule rests on the workpiece ribbon's triangles (AT_REST_SPEC 357-358, 417;
+    seam.rs:357), so the A → B fix changes those contacts.
+  - **Accepted if:** every seam workload's completion count is identical, and the teacher's
+    height errors stay within JOINT_CONDITIONING_SPEC:496's ±0.006 mm. The new SHA-256s are then
+    recorded as goldens.
+- **D. C0 logs the seam's sign too.**
+  - Besides the heightfield drop, C0 logs one seam episode's torch contact normals as
+    `normal · up`, with A = the torch.
+  - A torch "resting" under a B → A normal should be pulled in. If C0 shows no sinking in
+    either case, find out why before rewriting section 1.
+- **E. The depth series' positions lie over the face interior,** where the normal is −n_face.
+  One edge-region case is added, whose expected normal is the closest-point direction (the edge
+  to the centre, A → B).
+
+**Design r1 (2026-11-16, for review before building; superseded where r2 says so).**
 - **1. The convention, settled for A → B.**
   - `collide_shapes` documents A → B, and box–triangle follows it (box → terrain).
   - The world passes terrain contacts to the solver unflipped (step.rs, `cull_and_orient_contacts`
@@ -1918,7 +2191,9 @@ C6).**
     - If the seam's workpiece has sphere–triangle contacts in front, the convention fix changes
       them. Then the seam hash moves, and the report says which contacts and why. That isn't
       called neutral.
-    - The heightfield hash is recorded after the fix as a new golden. There is none today.: lever-arm conditioning (P5, only if shown)
+    - The heightfield hash is recorded after the fix as a new golden. There is none today.
+
+### 3.5 W5: lever-arm conditioning (P5, only if shown)
 
 **Update 2026-11-07:** see JOINT_CONDITIONING_SPEC.
 - Most of this was a stale-measurement bug, fixed as its item C1.

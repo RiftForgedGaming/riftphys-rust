@@ -320,6 +320,38 @@ One `GameWorld` per RiftEngine tile world, created with `parallel = false`,
   - "Relative" for a trajectory is against the 1 s displacement, not each step's own (confirmed
     by the Reviewer).
 
+## 6c. Gap: rotation lock (MEDIUM, registered 2026-11-17 by the RiftPhys Reviewer; built with G)
+
+- **Found by** PARITY_SPEC 3.4c's rotation-locked slope test: infinite inertia doesn't lock a
+  body's rotation.
+  - `World::add_body` (world.rs:771-772) maps a non-finite inertia determinant to
+    `inv_inertia_local = None`.
+  - `Bodies::add` (dynamics.rs:109-112) then falls back to diag(inv_mass): the loosest rotation,
+    not a lock.
+  - `MassProps::inertia_inv_local` (mass.rs:55) maps the same input to zero, so the two paths
+    disagree.
+- **Why it matters for G:** character capsules lock their rotation (finding 12's tip lock).
+  IRiftPhysics will likely map Bullet's `setAngularFactor`.
+- **The fix, designed before G wires character capsules:**
+  - an explicit per-body rotation lock, or an angular factor per axis, applied as zero inverse
+    inertia on the locked axes. A new API, neutral by default;
+  - `add_body` maps a +inf determinant to zero inverse inertia. Only NaN or ≤ 0 keep today's
+    fallback.
+    - This changes behaviour only for a scene that passes infinite inertia today. A5 shows
+      whether one exists.
+- Until then, tests lock rotation with a very large finite inertia (1e9 kg m²).
+
+## 6b. Sweep hit normals (2026-11-16, with PARITY_SPEC 3.4c r4): an FFI v1 behaviour change
+
+- Every `sweep_capsule` hit's normal now points from the hit surface toward the caster.
+- Before, T > 0 hits did (point = centre − n·r), but T = 0 (started-overlapping) hits returned
+  `collide_shapes`' caster → hit normal, so one call reported opposite directions depending on
+  `started_overlapping`. 3.4c's A → B fix had also inverted the environment T = 0 case.
+- FFI v1's `rphys_world_capsule_sweep` passes the normal through (ffi lib.rs:1390), so its
+  started-overlapping normals reverse.
+- Bullet's convex sweep reports the hit normal toward the caster, which is what an
+  `IRiftPhysics` capsule cast expects. This is checked again when the G layer wires casts.
+
 ## 6a. The C1-C5 build, measured (2026-11-16, with W1.1-W1.3)
 
 **A5:** every item bit-identical before (a worktree at a5b2660, eee2217's engine) and after (the

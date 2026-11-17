@@ -3,7 +3,7 @@ use rayon::prelude::*;
 use super::world::{Collider, Contact, World, CCD_MAX_MARGIN, TERRAIN_CI};
 use riftphys_core::{StepStage, StepStats, Scalar, Quat, Isometry, Vec3, BodyId};
 use riftphys_geom::{aabb_of, Shape, Aabb};
-use riftphys_collision::narrowphase::{collide_shapes, reduce_to_4};
+use riftphys_collision::narrowphase::{collide_env, collide_shapes, reduce_to_4};
 use riftphys_gravity::eval as grav_eval;
 use riftphys_viz::viz::LedgerEvent;
 
@@ -46,6 +46,9 @@ impl World {
         self.last_frame_patches.clear();
         self.last_normal_impulse.iter_mut().for_each(|x| *x = 0.0);
         self.last_contact_impulse.clear();
+        self.grounding_snaps.clear();
+        self.grounding_snap_vy.clear();
+        self.grounding_snap_dy.clear();
         self.last_bounce_residual = 0.0;
         self.last_bounce_stats = Default::default();
         self.tick = self.tick.wrapping_add(1);
@@ -134,16 +137,20 @@ impl World {
         let env_one = |(ci, c): (usize, &Collider)| -> Vec<Contact> {
             let mut local = Vec::new();
             let mut env_buffer = Vec::new();
+            let pose = c.world_pose(bodies.pose(c.body.0));
             for (ei, env) in self.environments.iter().enumerate() {
                 let (eg, em) = self.env_filter(ei);
                 if (c.group & em) == 0 || (eg & c.mask) == 0 { continue; }
-                env.query_aabb(&c.aabb, &mut env_buffer);
-            }
-            for env_col in env_buffer {
-                if let Some(manifold) = collide_shapes(&c.shape, &c.world_pose(bodies.pose(c.body.0)), &env_col.shape, &env_col.transform, sweep[ci]) {
-                    for pt_idx in 0..manifold.len {
-                        let pt = &manifold.points[pt_idx as usize];
-                        local.push(Contact::new(ci, TERRAIN_CI, pt.position, pt.normal, pt.penetration - sweep[ci] + MELEE_CCD_MARGIN, Some(env_col.material)));
+                // PARITY_SPEC 3.4c: each environment's triangle rule, two-sided ones facing the shape
+                let sidedness = env.sidedness();
+                env_buffer.clear();
+                env.query_aabb_facing(&c.aabb, pose.pos, &mut env_buffer);
+                for env_col in &env_buffer {
+                    if let Some(manifold) = collide_env(&c.shape, &pose, &env_col.shape, &env_col.transform, sidedness, sweep[ci]) {
+                        for pt_idx in 0..manifold.len {
+                            let pt = &manifold.points[pt_idx as usize];
+                            local.push(Contact::new(ci, TERRAIN_CI, pt.position, pt.normal, pt.penetration - sweep[ci] + MELEE_CCD_MARGIN, Some(env_col.material)));
+                        }
                     }
                 }
             }
@@ -369,6 +376,9 @@ impl World {
             // If the heavy stack pushed us down into the floor, kill the derived downward velocity
             // and snap position back to prevent sinking.
             if touching_ground && vel.lin.y < 0.0 {
+                self.grounding_snaps.push(i);
+                self.grounding_snap_vy.push(vel.lin.y);
+                self.grounding_snap_dy.push(new_pose.pos.y - old_pose.pos.y);
                 vel.lin.y = 0.0;
                 new_pose.pos.y = old_pose.pos.y;
                 self.bodies.set_pose(i, new_pose);
@@ -623,7 +633,9 @@ impl World {
                 for env_col in env_buffer {
                     // 0.05 margin ensures continuous floor detection
                     if let Some(m) = collide_shapes(&player_shape, &player_xf, &env_col.shape, &env_col.transform, 0.05) {
-                        hit_normal = Some(m.points[0].normal);
+                        // Sphere/capsule-triangle normals are A -> B since PARITY_SPEC 3.4c; this
+                        // controller reads them toward the player, as before
+                        hit_normal = Some(-m.points[0].normal);
                         hit_penetration = m.points[0].penetration;
                         break;
                     }

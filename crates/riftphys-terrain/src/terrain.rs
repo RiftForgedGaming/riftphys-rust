@@ -297,6 +297,8 @@ mod tests {
 }
 
 impl SpatialEnvironment for HeightField {
+    fn sidedness(&self) -> riftphys_collision::environment::Sidedness { riftphys_collision::environment::Sidedness::Column }
+
     fn query_aabb(&self, aabb: &riftphys_geom::Aabb, out: &mut Vec<EnvCollider>) {
         let nx = self.dims.x as i32;
         let nz = self.dims.y as i32;
