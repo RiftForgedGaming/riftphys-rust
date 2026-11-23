@@ -40,10 +40,15 @@ impl InstanceRaw {
     }
 }
 
+/// Which unit mesh an instance draws. Every unit mesh spans -1..1 on each axis it has
+/// (box half-extent 1, sphere radius 1, cylinder radius 1 and half-height 1), so an instance's
+/// model scale is the shape's half-extents: (hx, hy, hz), (r, r, r) or (r, hh, r).
+/// `CapsuleY`'s mesh is only right when hh == r; draw a capsule as a `CylinderY` plus two spheres.
 pub enum ShapeKind {
     Box { hx: f32, hy: f32, hz: f32 },
     Sphere { r: f32 },
     CapsuleY { r: f32, hh: f32 },
+    CylinderY { r: f32, hh: f32 },
 }
 
 pub struct Instance {

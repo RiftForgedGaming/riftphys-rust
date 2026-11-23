@@ -4,7 +4,7 @@ use wgpu::util::DeviceExt;
 
 use crate::camera::{Camera, CameraUBO};
 use crate::core_types::{Instance, InstanceRaw, ShapeKind, Vertex};
-use crate::mesh_gen::{Mesh, cube_unit, uv_sphere, capsule_y, grid_lines_xz, upload_mesh, upload_lines};
+use crate::mesh_gen::{Mesh, cube_unit, uv_sphere, capsule_y, cylinder_y, grid_lines_xz, upload_mesh, upload_lines};
 
 pub const DEPTH_FMT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -39,6 +39,7 @@ pub struct Renderer {
     unit_box: Mesh,
     unit_sphere: Mesh,
     unit_capsule_y: Mesh,
+    unit_cylinder_y: Mesh,
     grid_lines: Mesh,
 
     pub camera: Camera,
@@ -205,13 +206,14 @@ impl Renderer {
         let unit_box = upload_mesh(&device, &cube_unit());
         let unit_sphere = upload_mesh(&device, &uv_sphere(16, 16));
         let unit_capsule_y = upload_mesh(&device, &capsule_y(12, 6));
+        let unit_cylinder_y = upload_mesh(&device, &cylinder_y(16));
         let grid_lines = upload_lines(&device, &grid_lines_xz(200, 1.0));
 
         Self  {
             surface, device, queue, config, depth: (depth_tex, depth_view),
             mesh_pipe, line_pipe,
             cam_buf, cam_bind,
-            unit_box, unit_sphere, unit_capsule_y, grid_lines,
+            unit_box, unit_sphere, unit_capsule_y, unit_cylinder_y, grid_lines,
             camera: Camera::new(),
         }
     }
@@ -249,12 +251,14 @@ impl Renderer {
             let mut boxes    = Vec::<InstanceRaw>::new();
             let mut spheres  = Vec::<InstanceRaw>::new();
             let mut capsules = Vec::<InstanceRaw>::new();
+            let mut cylinders = Vec::<InstanceRaw>::new();
 
             for inst in instances {
                 match inst.kind {
                     ShapeKind::Box { .. }      => boxes.push(inst.raw()),
                     ShapeKind::Sphere { .. }   => spheres.push(inst.raw()),
                     ShapeKind::CapsuleY { .. } => capsules.push(inst.raw()),
+                    ShapeKind::CylinderY { .. } => cylinders.push(inst.raw()),
                 }
             }
 
@@ -276,6 +280,14 @@ impl Renderer {
                 self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("inst_buf.capsules"),
                     contents: bytemuck::cast_slice(&capsules),
+                    usage: wgpu::BufferUsages::VERTEX,
+                })
+            });
+
+            let cylinders_buf = (!cylinders.is_empty()).then(|| {
+                self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("inst_buf.cylinders"),
+                    contents: bytemuck::cast_slice(&cylinders),
                     usage: wgpu::BufferUsages::VERTEX,
                 })
             });
@@ -330,6 +342,13 @@ impl Renderer {
                 rpass.set_vertex_buffer(1, buf.slice(..));
                 rpass.set_index_buffer(self.unit_capsule_y.ibuf.slice(..), wgpu::IndexFormat::Uint32);
                 rpass.draw_indexed(0..self.unit_capsule_y.icount, 0, 0..(capsules.len() as u32));
+            }
+
+            if let Some(buf) = &cylinders_buf {
+                rpass.set_vertex_buffer(0, self.unit_cylinder_y.vbuf.slice(..));
+                rpass.set_vertex_buffer(1, buf.slice(..));
+                rpass.set_index_buffer(self.unit_cylinder_y.ibuf.slice(..), wgpu::IndexFormat::Uint32);
+                rpass.draw_indexed(0..self.unit_cylinder_y.icount, 0, 0..(cylinders.len() as u32));
             }
         }
 

@@ -134,6 +134,40 @@ pub(crate) fn capsule_y(segments: u32, rings_half: u32) -> (Vec<Vertex>, Vec<u32
     (v, i)
 }
 
+/// Unit cylinder along Y: radius 1, y in -1..1, with flat end caps.
+pub(crate) fn cylinder_y(segments: u32) -> (Vec<Vertex>, Vec<u32>) {
+    let seg = segments.max(6);
+    let stride = seg + 1;
+    let mut v = Vec::new();
+    let mut i = Vec::new();
+
+    // Side wall: two rings with outward normals.
+    for y in [-1.0_f32, 1.0] {
+        for x in 0..=seg {
+            let t = (x as f32 / seg as f32) * 2.0 * PI;
+            v.push(Vertex { pos: [t.cos(), y, t.sin()], nrm: [t.cos(), 0.0, t.sin()] });
+        }
+    }
+    for x in 0..seg {
+        let (a, b, c, d) = (x, x + 1, stride + x, stride + x + 1);
+        i.extend_from_slice(&[a, c, b, b, c, d]);
+    }
+
+    // End caps: a centre vertex and a ring, normals along -Y / +Y.
+    for y in [-1.0_f32, 1.0] {
+        let centre = v.len() as u32;
+        v.push(Vertex { pos: [0.0, y, 0.0], nrm: [0.0, y, 0.0] });
+        for x in 0..=seg {
+            let t = (x as f32 / seg as f32) * 2.0 * PI;
+            v.push(Vertex { pos: [t.cos(), y, t.sin()], nrm: [0.0, y, 0.0] });
+        }
+        for x in 0..seg {
+            i.extend_from_slice(&[centre, centre + 1 + x, centre + 2 + x]);
+        }
+    }
+    (v, i)
+}
+
 pub(crate) fn grid_lines_xz(half: i32, step: f32) -> (Vec<Vertex>, Vec<u32>) {
     let mut v = Vec::new();
     let mut idx = Vec::new();
