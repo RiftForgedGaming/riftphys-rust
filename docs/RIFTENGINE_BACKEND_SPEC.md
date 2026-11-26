@@ -320,6 +320,24 @@ One `GameWorld` per RiftEngine tile world, created with `parallel = false`,
   - "Relative" for a trajectory is against the 1 s displacement, not each step's own (confirmed
     by the Reviewer).
 
+## 6e. Gap: ragdoll teardown and pin (registered 2026-11-26 by RiftPhys Orchestration; with G)
+
+- **From:** RiftEngine's K13.3c car-strike ragdolls (Docs/CarStrikes.md §4, R:\RiftEngine
+  97a8604). On 2026-11-26 RiftPhys agreed four `IRiftPhysics` additions; the Bullet versions come
+  first, in RiftEngine:
+  1. `read_ragdoll_pose`: index-based, full quaternion;
+  2. `apply_impulse_at`;
+  3. `pin_ragdoll`: horizontal, tuned by frequency (Hz) and damping ratio;
+  4. `destroy_ragdoll`: idempotent, also called by `destroy(parent)`.
+- **What the RiftPhys backend needs for them:**
+  - (1) is there already (full body poses).
+  - (2) needs an at-point impulse: `apply_impulse` plus the angular term r × J.
+  - (3) is a per-body force each substep, with k = m(2πf)² and c = 2ζm(2πf).
+  - (4) needs **joint removal**. `World::remove_body` drops a body's colliders, warm starts and
+    controllers, but leaves its joints, and there is no `remove_joint`.
+- **Criteria are set with G's spec,** and each new World call goes through the full A5 (it has
+  to be neutral when unused).
+
 ## 6d. Gap: FIX 1 holds world y (LOW-MEDIUM, registered 2026-11-17 by the RiftPhys Reviewer; with G)
 
 - step.rs's FIX 1 (the terrain grounding snap) zeroes vel.y and restores pos.y in **world y**.
