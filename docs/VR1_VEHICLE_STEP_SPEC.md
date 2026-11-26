@@ -1,4 +1,4 @@
-# VR1: rp_vehicle_step, a stateless rigid-body vehicle step (draft r2, 2026-11-26)
+# VR1: rp_vehicle_step, a stateless rigid-body vehicle step (draft r3, 2026-11-26)
 
 By RiftPhys Orchestration.
 - **Why:** the Designer answered VH1 note §8, relayed by the RiftEngine Orchestrator: "Move to
@@ -218,6 +218,53 @@ forward direction, clamped so it never reverses that wheel's patch velocity.
   sound).
 - **Non-finite values:** if any value goes non-finite, the step leaves `state` unchanged and
   sets an error flag. This is the same guard idea as the rest of RiftPhys.
+
+**The drivetrain (r3, 2026-11-26).** This is the same text as RiftEngine's D210 §2a.7, which
+is the text of record. Brinn's words were "real acceleration ... per car". It replaces step 4's
+single `engine_torque`.
+- **Def:**
+  - `drive_wheels` (RWD, FWD or AWD sets each wheel's `drive_share`), `gears[]` (all positive,
+    reverse stored positive), `final_drive`;
+  - `idle_rpm`, `redline_rpm`, `limiter_rpm`, `shift_up_rpm`, `shift_down_rpm`,
+    `shift_seconds`;
+  - `peak_torque`, `torque_peak_rpm`, `peak_power`, `idle_torque_frac` (0.6), `engine_inertia`;
+  - `cd_a`, `rolling`, `brake_g`, `reverse_top`.
+- **State:** `gear` (i8: 0 is neutral, −1 is reverse) and `shift_left` (s). C8(b) still holds.
+- **Shifting** is a pure rule at the start of each sub-step:
+  - no shift while `shift_left > 0`; `shift_left −= h`, clamped at 0;
+  - up at `shift_up_rpm`, down at `shift_down_rpm`;
+  - direction −1 selects reverse, and gear 0 with direction +1 selects first.
+  - The loader refuses a gearbox where any pair g, g+1 fails
+    `shift_up·r_{g+1}/r_g > shift_down` or `shift_down·r_g/r_{g+1} < redline`.
+- **rpm** = mean |ω| of the driven wheels × ratio × final × 60/2π, clamped from idle to the
+  limiter.
+- **The torque curve:** T = min(T_ramp, P_peak/ω) × clamp((limiter − rpm)/100, 0, 1). T_ramp is
+  linear from idle_torque_frac·T_peak at idle to T_peak at torque_peak_rpm, then flat.
+- **The drive torque** = T × ratio × final × throttle, signed by direction and split by
+  `drive_share`. It's 0 while `shift_left > 0`.
+- **The engine's inertia:** each driven wheel's inertia in step 6's coupled row is
+  I_w + engine_inertia·(ratio·final)² / n_driven, for the gear engaged.
+- **Drag and brakes:** step 5's drag coefficient is ½ρ·CdA / k. Brake torque per braked wheel is
+  brake_g·m·g_world·r_world / n.
+- **Units:** the step works in world metres, converted by the loader (D210 §2a.7's k table).
+  `rp_vehicle_step` takes the converted def and never sees k.
+- **The single-speed EV case:** agreed with the engine session, and in D210 §2a.7's "electric
+  motor" bullet. TD has 4 EVs, and with idle 0 and torque_peak_rpm 0 the rules above would
+  divide by zero twice. So:
+  - **T_ramp** is T_peak when torque_peak_rpm ≤ idle_rpm;
+  - **the power limit** is P_peak / max(ω, 1 rad/s);
+  - **idle_rpm 0** is allowed;
+  - **one gear:** shifting is skipped, and reverse uses that gear;
+  - **the launch** is T_peak × ratio × final, limited by grip.
+- **From the Reviewer's look at D210 §2a.7 (r3):**
+  - An "ev" gearbox (`gears` empty) is one ratio, 1 × final_drive.
+  - The loader refuses idle_rpm 0 for every gearbox except ev.
+  - **Reverse** uses first gear's ratio (the EV's only one), signed by direction.
+  - **The reverse drive fades** as × clamp((reverse_top − v_back)/(0.05·reverse_top), 0, 1):
+    - v_back = −v_chassis·fwd, the backward speed in world units;
+    - reverse_top is converted ×k by the loader.
+  - Manual and automatic gearboxes both shift by the rule, at the car's own shift points.
+  - D210's criterion 12 gains the reverse top within 5%.
 
 **Car-to-car and the strike** (a second pure function, for the host's V5 pass in entity-id
 order):
