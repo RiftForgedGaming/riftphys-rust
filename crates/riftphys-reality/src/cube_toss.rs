@@ -190,8 +190,11 @@ pub fn trace(t: &Toss, p: &Params, table_y: f32, hz: f32) -> Vec<(Vec3, Quat)> {
 }
 
 /// Replays every toss (in parallel; results in toss order, so totals are deterministic).
+/// Threads: RAYON_NUM_THREADS when set (the laptop's single-core rule sets it to 1), else one per core.
 pub fn replay_all(ts: &[Toss], p: &Params, table_y: f32, hz: f32) -> Vec<TossError> {
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    let threads = std::env::var("RAYON_NUM_THREADS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|&n| n > 0)
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()))
+        .min(16);
     let chunk = ts.len().div_ceil(threads).max(1);
     std::thread::scope(|s| {
         let handles: Vec<_> = ts.chunks(chunk).map(|c| s.spawn(move || c.iter().map(|t| replay(t, p, table_y, hz)).collect::<Vec<_>>())).collect();
