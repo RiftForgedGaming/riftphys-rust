@@ -1,6 +1,6 @@
 # P4: portable maths, so Windows and Linux step bit-identically
 
-**Status:** draft r1, 2026-11-30, by RiftPhys Orchestration, for the RiftPhys Reviewer. Nothing is built on master. A probe exists on branch `probe/libm-p4` (worktree `riftphys-libm-probe`, uncommitted).
+**Status:** draft r2, 2026-11-30 (r2 adds the probe's parity rerun and Coralee's results to 4.4), by RiftPhys Orchestration, for the RiftPhys Reviewer. Nothing is built on master. A probe exists on branch `probe/libm-p4` (worktree `riftphys-libm-probe`, uncommitted).
 
 **Parent:** PRECISION_SPEC P4. Its open condition, "only if decision D2 wants cross-platform determinism", is met: the Designer wants to quote cross-machine determinism to a networking expert and to funders. Confirming D2 is his call.
 
@@ -87,7 +87,10 @@ All of it comes from `riftphys-detcheck` (commit 2913950): 30 checkpoints over t
    - Cassie confirm with the frozen fit: 3.4n's rule, "better", lower on all 6, and the mean within 1% of 43.66;
    - the cubes' compliant held-out figures within ±0.2 / ±0.2° / ±0.01 of 14.0% / 16.9° / 0.28, and D2 against Drake;
    - the fitted parameters compared with 11-27's.
-   - The probe's rerun is running now, and its result will be added here as r2.
+   - **The probe's result (r2, 2026-11-30): met.** Outputs are in `riftphys-parity-data/cassie_results/libm_probe_2026-11-30/`.
+     - **Cassie, frozen fit:** RiftPhys 43.65 against MuJoCo 84.73, difference −41.08 (SE 13.51, 95% [−68.09, −16.56]). No worse and better, and lower on 6 of 6. The mean is 0.02% from 43.66, so the frozen fit applies.
+     - **Cubes:** the refit's parameters are bit-identical to 11-27's: k 20068.109375, d 2.975994348526001, mu_s 0.6926091313362122, mu_k 0.1851678341627121. Held out it scores 14.0% / 16.9° / 0.28; only the 7th significant digit moves (13.982372 against 13.982374). D2 against Drake holds. The frozen fit applies, and no refit is needed.
+     - **Coralee's PC on the probe:** Windows and Linux both give OVERALL ea6ccaaab6ee49bb, the same as the laptop on both systems: 30 of 30, four ways.
 5. **Cost:** the 200-box pile's step time on one thread is within 3% of before, as the median of 5 runs. libm is portable code, not the vendor's tuned library.
 6. **Not changed:** thread-count invariance (`parallel_replay_test`) still holds, and the 3.9 debug/release difference is reported (open, separate).
 
