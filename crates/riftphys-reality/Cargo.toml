@@ -29,6 +29,10 @@ name = "riftphys-cassie"
 path = "src/bin/cassie.rs"
 
 [[bin]]
+name = "riftphys-detcheck"
+path = "src/bin/det_check.rs"
+
+[[bin]]
 name = "riftphys-synth"
 path = "src/bin/synth.rs"
 
