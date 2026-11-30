@@ -825,7 +825,7 @@ impl World {
                     vel_world: [v_w.x, v_w.y, v_w.z],
                     ang_vel_world: [vel.ang.x, vel.ang.y, vel.ang.z],
                     orientation: pose.rot,
-                    area: ac.ref_area_m2, mass, altitude: pose.pos.y, alpha_rad: cos_a.acos(),
+                    area: ac.ref_area_m2, mass, altitude: pose.pos.y, alpha_rad: libm::acosf(cos_a),
                 };
 
                 let pq = PropQuery { throttle01: ac.throttle01, forward_dir_world: [fwd_w.x, fwd_w.y, fwd_w.z], mass };

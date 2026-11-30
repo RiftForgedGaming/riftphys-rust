@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+libm = "0.2"
 riftphys-core     = { path = "../riftphys-core" }
 riftphys-dynamics = { path = "../riftphys-dynamics" }
 riftphys-controllers = { path = "../riftphys-controllers" }

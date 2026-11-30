@@ -248,7 +248,7 @@ struct FrictionPatch {
 fn patch_radius(pts: &[(f32, f32)]) -> f32 {
     if pts.len() < 2 { return 0.0; }
     let mut p: Vec<(f32, f32)> = pts.to_vec();
-    p.sort_by_key(|a| riftphys_core::det::sort_key6(a.1.atan2(a.0)));
+    p.sort_by_key(|a| riftphys_core::det::sort_key6(libm::atan2f(a.1, a.0)));
     let (mut area, mut moment) = (0.0f32, 0.0f32);
     const N: usize = 6;
     for i in 0..p.len() {
@@ -273,7 +273,7 @@ fn patch_radius(pts: &[(f32, f32)]) -> f32 {
     if area > 1e-12 { return moment / area; }
     // Degenerate (collinear points): a uniformly loaded segment
     let mut len = 0.0f32;
-    for a in &p { for b in &p { len = len.max(((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()); } }
+    for a in &p { for b in &p { len = len.max({ let (dx, dy) = (a.0 - b.0, a.1 - b.1); (dx * dx + dy * dy).sqrt() }); } }
     0.25 * len
 }
 
@@ -442,7 +442,7 @@ fn d6_rows(bodies: &riftphys_dynamics::dynamics::Bodies, j: &riftphys_articulati
 /// mu_k when sliding.
 #[inline(always)]
 fn mu_dynamic(cs: &ContactConstraint, slip: f32) -> f32 {
-    cs.mu_k + (cs.mu_s - cs.mu_k) * (-(slip / cs.stribeck_v).powi(2)).exp()
+    cs.mu_k + (cs.mu_s - cs.mu_k) * libm::expf({ let r = slip / cs.stribeck_v; -(r * r) })
 }
 
 /// Tangential slip speed at the contact.
@@ -1105,6 +1105,8 @@ impl World {
             max_approach: constraints.iter().filter(|cs| !cs.soft).map(|cs| -cs.approach).fold(0.0, f32::max),
             ..Default::default()
         };
+        // Timing statistic only, not physics. std::time::Instant panics on wasm32-unknown-unknown (P4-W1).
+        #[cfg(not(target_arch = "wasm32"))]
         let pass_clock = std::time::Instant::now();
         self.last_bounce_x.clear();
         let toi_set: Vec<bool> = constraints.iter().enumerate().map(|(i, cs)| cs.toi && cs.restitution_bias > 0.0 && acc_jn[i] > 0.0).collect();
@@ -1304,6 +1306,7 @@ impl World {
         }
 
         // A diagnostic only: wall time never feeds the simulation
+        #[cfg(not(target_arch = "wasm32"))]
         if stats.toi_rows > 0 { stats.pass_us = pass_clock.elapsed().as_micros() as u64; }
         self.last_bounce_stats = stats;
 

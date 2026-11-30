@@ -4,6 +4,7 @@ version = "0.2.0"
 edition = "2021"
 
 [dependencies]
+libm = "0.2"
 riftphys-core      = { path = "../riftphys-core" }
 riftphys-geom      = { path = "../riftphys-geom" }
 riftphys-collision = { path = "../riftphys-collision" }
