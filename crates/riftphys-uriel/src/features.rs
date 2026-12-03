@@ -23,7 +23,7 @@ pub fn quadrotor_obs(e: &EntState) -> [f32; 12] {
     let ang = inv * Vec3::from_array(e.ang);
     let up = inv * Vec3::Y;
     let fwd = q * Vec3::Z;
-    let yaw = fwd.x.atan2(fwd.z);
+    let yaw = libm::atan2f(fwd.x, fwd.z);
     [err.x, err.y, err.z, vel.x, vel.y, vel.z, up.x, up.z, ang.x, ang.y, ang.z, yaw]
 }
 

@@ -6,3 +6,4 @@ edition = "2021"
 [dependencies]
 riftphys-core = { path = "../riftphys-core" }
 glam = { workspace = true }
+libm = "0.2"

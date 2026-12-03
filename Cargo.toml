@@ -24,6 +24,7 @@ members = [
     "crates/riftphys-riftnet",
     "tools/riftphys-vis-tool",
     "crates/riftphys-ffi",
+    "tools/p4w1-wasm",
 ]
 resolver = "2"
 

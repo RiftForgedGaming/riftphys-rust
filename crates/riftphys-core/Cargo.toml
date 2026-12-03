@@ -9,6 +9,7 @@ rust-version = "1.76"
 default = []
 fixed = []
 serde = ["dep:serde", "glam/serde"]
+# glam's scalar path: a separate hash family, outside P4's measured claim (see core::GLAM_PATH).
 deterministic = ["glam/scalar-math", "blake3/pure"]
 
 # tripwires (not enabled by default)

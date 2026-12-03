@@ -9,6 +9,23 @@ compile_error!("glam fast-math enabled. This breaks determinism. Turn it off.");
 #[cfg(feature = "glam-core-simd")]
 compile_error!("glam core-simd enabled. Do not ship deterministic physics with this on.");
 
+/// The glam code path this build compiled with (P4 M2). glam's scalar path rounds differently
+/// from its SSE2/simd128 path (P4-W1: scalar wasm matched 2 of 28 checkpoints), so each path is
+/// its own hash family. P4's cross-OS claim (§5) covers `sse2` (x86-64) and `simd128` (wasm32)
+/// only. The `deterministic` feature selects glam's scalar path: a separate, unmeasured family,
+/// not a "more deterministic" build.
+pub const GLAM_PATH: &str = if cfg!(feature = "deterministic") {
+    "scalar (feature `deterministic`)"
+} else if cfg!(all(target_arch = "wasm32", target_feature = "simd128")) {
+    "simd128"
+} else if cfg!(any(target_arch = "x86", target_arch = "x86_64")) && cfg!(target_feature = "sse2") {
+    "sse2"
+} else if cfg!(all(target_arch = "aarch64", target_feature = "neon")) {
+    "neon (unmeasured)"
+} else {
+    "scalar (unmeasured)"
+};
+
 
 pub mod scalar;
 pub mod ids;

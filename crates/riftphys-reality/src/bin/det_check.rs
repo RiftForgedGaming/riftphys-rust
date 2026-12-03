@@ -203,6 +203,10 @@ fn main() {
     writeln!(head, "target {}-{} ({})", std::env::consts::ARCH, std::env::consts::OS, if cfg!(target_env = "msvc") { "msvc" } else if cfg!(target_env = "gnu") { "gnu" } else { "other" }).unwrap();
     writeln!(head, "profile {}", if cfg!(debug_assertions) { "DEBUG (do not compare with release)" } else { "release" }).unwrap();
     writeln!(head, "threads {}", threads).unwrap();
+    // P4 M2: the glam path and target features this binary was built with (header only; not hashed).
+    let feats: Vec<&str> = [("sse2", cfg!(target_feature = "sse2")), ("sse4.1", cfg!(target_feature = "sse4.1")), ("avx", cfg!(target_feature = "avx")), ("avx2", cfg!(target_feature = "avx2")), ("fma", cfg!(target_feature = "fma")), ("simd128", cfg!(target_feature = "simd128")), ("neon", cfg!(target_feature = "neon"))]
+        .iter().filter(|f| f.1).map(|f| f.0).collect();
+    writeln!(head, "glam {}; target features {}", riftphys_core::GLAM_PATH, if feats.is_empty() { "none".to_string() } else { feats.join(" ") }).unwrap();
 
     let t0 = std::time::Instant::now();
     let mut lines = Vec::new();

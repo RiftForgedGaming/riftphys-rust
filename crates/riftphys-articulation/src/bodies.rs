@@ -488,7 +488,7 @@ fn frame(start: &[Isometry], bodies: &Bodies, id: u32) -> Isometry {
 #[inline]
 fn turned(a: Quat, b: Quat) -> f32 {
     let d = (a * b.conjugate()).w.abs().min(1.0);
-    2.0 * d.acos()
+    2.0 * libm::acosf(d)
 }
 
 /// World inverse inertia of body `id` at orientation `rot`.
@@ -523,7 +523,7 @@ fn solve_distance_row(bodies: &mut Bodies, j: &mut DistanceJoint, dt: Scalar, dt
     let mut n = n_cur;
     if let Some((sa, sb)) = start {
         let n0 = normalize_fin(sb.pos - sa.pos);
-        if n0 != Vec3::ZERO && n0.dot(n_cur) > SHAKE_MAX_TURN.cos() { n = n0; }
+        if n0 != Vec3::ZERO && n0.dot(n_cur) > libm::cosf(SHAKE_MAX_TURN) { n = n0; }
     }
 
     let c_val = fin(len - fin(j.rest));
@@ -789,7 +789,7 @@ fn solve_d6(
         if q_err.w < 0.0 { q_err = -q_err; }
         let v = Vec3::new(q_err.x, q_err.y, q_err.z);
         let angle = match hinge {
-            Some(f) if f == i => fin(2.0 * v[f].atan2(q_err.w)),
+            Some(f) if f == i => fin(2.0 * libm::atan2f(v[f], q_err.w)),
             Some(f) => fin(fin_v(normalize_fin(ra * units[f]).cross(normalize_fin(rb * units[f]))).dot(u)),
             // The error vector 2 q_err.xyz, from anchor A's frame into world space
             None => fin(fin_v(ra * fin_v(2.0 * v)).dot(u)),
@@ -852,7 +852,7 @@ fn solve_d6(
                 let v0 = Vec3::new(q0.x, q0.y, q0.z);
                 let u0 = normalize_fin(ra0 * units[i]);
                 let angle0 = match hinge {
-                    Some(f) if f == i => fin(2.0 * v0[f].atan2(q0.w)),
+                    Some(f) if f == i => fin(2.0 * libm::atan2f(v0[f], q0.w)),
                     Some(f) => fin(fin_v(normalize_fin(ra0 * units[f]).cross(normalize_fin(rb0 * units[f]))).dot(u0)),
                     None => fin(fin_v(ra0 * fin_v(2.0 * v0)).dot(u0)),
                 };
@@ -915,7 +915,7 @@ pub fn d6_row_angle(j: &Generic6Dof, rot_a: Quat, rot_b: Quat, i: usize) -> f32 
     if q.w < 0.0 { q = -q; }
     let v = Vec3::new(q.x, q.y, q.z);
     if d6_hinge_axis(j) == Some(i) {
-        2.0 * v[i].atan2(q.w)
+        2.0 * libm::atan2f(v[i], q.w)
     } else {
         (rot_a * (v * 2.0)).dot(rot_a * [Vec3::X, Vec3::Y, Vec3::Z][i])
     }
@@ -1038,7 +1038,7 @@ fn block_rows_d6(bodies: &Bodies, m: usize, j: &Generic6Dof, dt: Scalar, dt2: Sc
             let v = Vec3::new(q.x, q.y, q.z);
             let u = normalize_fin(ra * units[i]);
             match hinge {
-                Some(f) if f == i => fin(2.0 * v[f].atan2(q.w)),
+                Some(f) if f == i => fin(2.0 * libm::atan2f(v[f], q.w)),
                 Some(f) => fin(fin_v(normalize_fin(ra * units[f]).cross(normalize_fin(rb * units[f]))).dot(u)),
                 None => fin(fin_v(ra * fin_v(2.0 * v)).dot(u)),
             }

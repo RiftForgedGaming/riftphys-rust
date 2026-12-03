@@ -115,7 +115,7 @@ pub fn formation_slot(i: usize, n: usize, spacing: f32) -> Vec3 {
     }
     let a = std::f32::consts::TAU * i as f32 / n as f32;
     let r = spacing * n as f32 / std::f32::consts::TAU;
-    Vec3::new(r * a.cos(), 0.0, r * a.sin())
+    Vec3::new(r * libm::cosf(a), 0.0, r * libm::sinf(a))
 }
 
 impl DroneScenario {
@@ -136,7 +136,7 @@ impl DroneScenario {
             let mass = if cfg.payload > 0.0 { MASS * (1.0 + rng.range(0.0, cfg.payload)) } else { MASS };
             let wind = if cfg.wind > 0.0 {
                 let a = rng.range(0.0, std::f32::consts::TAU);
-                Vec3::new(a.cos(), 0.0, a.sin()) * rng.range(0.3, 1.0) * cfg.wind
+                Vec3::new(libm::cosf(a), 0.0, libm::sinf(a)) * rng.range(0.3, 1.0) * cfg.wind
             } else {
                 Vec3::ZERO
             };
@@ -240,7 +240,7 @@ impl ExpertPd {
 
         // Attitude loop: rotate up toward up_des, damp rates, hold yaw = 0
         let fwd = rot * Vec3::Z;
-        let yaw = fwd.x.atan2(fwd.z);
+        let yaw = libm::atan2f(fwd.x, fwd.z);
         let err = up.cross(up_des);
         let ang_world = vel.ang;
         let ang_body = rot.inverse() * ang_world;
@@ -257,7 +257,7 @@ impl ExpertPd {
 /// Tilt from vertical (rad).
 pub fn tilt(world: &World, d: &Drone) -> f32 {
     let up = world.get_body_pose(d.body).rot * Vec3::Y;
-    up.y.clamp(-1.0, 1.0).acos()
+    libm::acosf(up.y.clamp(-1.0, 1.0))
 }
 
 #[cfg(test)]

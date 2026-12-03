@@ -309,8 +309,8 @@ fn q(x: f32) -> f32 { quantize(x) }
 /// mu(v) = mu_k + (mu_s - mu_k) * exp(-(v / v_s)^2)
 pub fn mu_dynamic(pair: &MatPairProps, v_slip: f32) -> f32 {
     let vs = pair.stribeck_v.max(1.0e-6);
-    let t = -(v_slip / vs).powi(2);
-    let mu = pair.mu_k + (pair.mu_s - pair.mu_k) * t.exp();
+    let r = v_slip / vs; let t = -(r * r);
+    let mu = pair.mu_k + (pair.mu_s - pair.mu_k) * libm::expf(t);
     q(mu)
 }
 

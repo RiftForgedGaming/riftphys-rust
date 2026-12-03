@@ -2423,6 +2423,7 @@ name = "riftphys-aero"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "libm",
  "riftphys-core",
 ]
 
@@ -2431,6 +2432,7 @@ name = "riftphys-articulation"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "libm",
  "riftphys-controllers",
  "riftphys-core",
  "riftphys-dynamics",
@@ -2574,7 +2576,20 @@ dependencies = [
 name = "riftphys-materials"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "serde",
+]
+
+[[package]]
+name = "riftphys-p4w1-wasm"
+version = "0.1.0"
+dependencies = [
+ "riftphys-articulation",
+ "riftphys-core",
+ "riftphys-geom",
+ "riftphys-materials",
+ "riftphys-reality",
+ "riftphys-world",
 ]
 
 [[package]]
@@ -2639,6 +2654,7 @@ name = "riftphys-uriel"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "libm",
  "riftphys-articulation",
  "riftphys-collision",
  "riftphys-core",
@@ -2712,6 +2728,7 @@ version = "0.2.0"
 dependencies = [
  "blake3",
  "glam",
+ "libm",
  "rayon",
  "riftphys-articulation",
  "riftphys-collision",

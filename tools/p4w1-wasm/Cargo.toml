@@ -1,0 +1,18 @@
+[package]
+name = "riftphys-p4w1-wasm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "P4-W1: riftphys-detcheck's scenes as a wasm32 module, to check browser and Node hashes against the native libm reference"
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+riftphys-core = { path = "../../crates/riftphys-core" }
+riftphys-geom = { path = "../../crates/riftphys-geom" }
+riftphys-materials = { path = "../../crates/riftphys-materials" }
+riftphys-world = { path = "../../crates/riftphys-world" }
+riftphys-articulation = { path = "../../crates/riftphys-articulation" }
+riftphys-reality = { path = "../../crates/riftphys-reality" }
