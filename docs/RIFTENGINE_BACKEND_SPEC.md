@@ -386,6 +386,16 @@ One `GameWorld` per RiftEngine tile world, created with `parallel = false`,
 
 ## 6a. The C1-C5 build, measured (2026-11-16, with W1.1-W1.3)
 
+**P4 (merged 2026-12-03) changed some of these hashes.** The values below are the pre-P4 record.
+The current ones (release):
+- `joint_bits` d832647797e5b71f / 08e13037992f77b5;
+- `w6_jointed_bits` eec23adca1f947fd / 924ddc0a418548f3;
+- W6 scenes 1cd978daa64f5b0b, 75f5412b43fa9cc0, 8f3ab320d4815ae3, 0022c0085558f74e,
+  a88414ba7682a6ed, with the 60 Hz pile at 231868cdb0011b7c;
+- C1 pyramid d1888e611f904086, pile 8f3ab320d4815ae3, grid unchanged;
+- seam JSONL SHA-256: line c57b64a0…, ring 1e5deb91….
+- The stepping probe's hashes wait for argref's own rerun.
+
 **A5:** every item bit-identical before (a worktree at a5b2660, eee2217's engine) and after (the
 main tree). All release, single-core.
 - **Goldens:**

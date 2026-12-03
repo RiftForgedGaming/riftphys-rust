@@ -2523,6 +2523,10 @@ to 0.7234 m at 60 Hz against e² h = 0.640 (+13.0%), and 0.6626 m at 240 Hz (+3.
     | box on a two-box stack, 3 s | 56a889bb6e73d42c | 90eac03965c85039 |
     | drone-like box flat from 2 m, 3 s | 75f5412b43fa9cc0 | a88414ba7682a6ed |
 
+    **Since P4 merged (2026-12-03):** pile 231868cdb0011b7c / 8f3ab320d4815ae3; stack
+    1cd978daa64f5b0b / 0022c0085558f74e; the drone-like box is unchanged. The table above is the
+    pre-P4 record. `w6_jointed_bits` at 240 Hz is now 924ddc0a418548f3.
+
 **Tests (`restitution_toi_test.rs`):**
 - the fidelity bounce, rubber on rubber: apex within 1% of e² h at 60 and 240 Hz (gate 2%);
 - drops from 0.3, 1 and 3 m with e 0.4 and 0.8: apex within 2% at 60 Hz, the second bounce's apex
