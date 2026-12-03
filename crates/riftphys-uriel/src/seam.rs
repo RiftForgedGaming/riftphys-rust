@@ -159,12 +159,12 @@ impl Path {
         match self.kind {
             PathKind::Line { start, dir, len } => {
                 let lat = dir.cross(Vec3::Y).normalize();
-                start + dir * s + lat * (self.bow * (PI * s / len).sin())
+                start + dir * s + lat * (self.bow * libm::sinf(PI * s / len))
             }
             PathKind::Ring { centre, radius, a0, .. } => {
                 let th = a0 + s / radius;
-                let rho = radius + self.bow * (self.waves * th + self.phase).sin();
-                centre + Vec3::new(th.cos(), 0.0, th.sin()) * rho
+                let rho = radius + self.bow * libm::sinf(self.waves * th + self.phase);
+                centre + Vec3::new(libm::cosf(th), 0.0, libm::sinf(th)) * rho
             }
         }
     }
@@ -209,7 +209,7 @@ pub struct Gap { pub g0: f32, pub amp: f32, pub wavelength: f32, pub phase: f32 
 
 impl Gap {
     pub fn at(&self, s: f32) -> f32 {
-        (self.g0 + self.amp * (2.0 * PI * s / self.wavelength + self.phase).sin()).max(0.0003)
+        (self.g0 + self.amp * libm::sinf(2.0 * PI * s / self.wavelength + self.phase)).max(0.0003)
     }
 }
 
@@ -238,7 +238,7 @@ impl Seam {
         let offset = match cfg.shape {
             // Line: across the seam; ring: the centre moves in any horizontal direction
             SeamShape::Line => lat * rng.range(-1.0, 1.0) * cfg.offset_max,
-            SeamShape::Ring => { let a = rng.range(0.0, 2.0 * PI); Vec3::new(a.cos(), 0.0, a.sin()) * rng.range(0.0, cfg.offset_max) }
+            SeamShape::Ring => { let a = rng.range(0.0, 2.0 * PI); Vec3::new(libm::cosf(a), 0.0, libm::sinf(a)) * rng.range(0.0, cfg.offset_max) }
         } + Vec3::Y * rng.range(-1.0, 1.0) * (0.66 * cfg.offset_max);
         let mut actual = nominal;
         actual.bow = rng.range(-1.0, 1.0) * cfg.bow_max;
@@ -277,7 +277,7 @@ impl Seam {
         match self.joint {
             JointType::Butt => vec![(-w, 0.0), (-0.5 * g, 0.0), (-0.5 * g, -PLATE_T), (0.5 * g, -PLATE_T), (0.5 * g, 0.0), (w, 0.0)],
             JointType::V => {
-                let top = 0.5 * g + (PLATE_T - ROOT_FACE) * BEVEL.tan();
+                let top = 0.5 * g + (PLATE_T - ROOT_FACE) * libm::tanf(BEVEL);
                 let rf = -(PLATE_T - ROOT_FACE);
                 vec![(-w, 0.0), (-top, 0.0), (-0.5 * g, rf), (-0.5 * g, -PLATE_T), (0.5 * g, -PLATE_T), (0.5 * g, rf), (top, 0.0), (w, 0.0)]
             }
@@ -293,9 +293,9 @@ impl Seam {
         let lat = t.cross(Vec3::Y).normalize();
         let mut torch = -Vec3::Y;
         if self.joint == JointType::Fillet {
-            torch = -Vec3::Y * cfg.work_angle.cos() - lat * cfg.work_angle.sin();
+            torch = -Vec3::Y * libm::cosf(cfg.work_angle) - lat * libm::sinf(cfg.work_angle);
         }
-        let torch = (torch + t * cfg.travel_angle.tan()).normalize();
+        let torch = (torch + t * libm::tanf(cfg.travel_angle)).normalize();
         let fwd = (t - torch * t.dot(torch)).normalize();
         Quat::from_mat3(&glam::Mat3::from_cols(fwd, torch, fwd.cross(torch))).normalize()
     }
@@ -597,7 +597,7 @@ impl SeamEnv {
         let rot = seam.torch_rot(cfg, seam.nominal.tangent(s0));
         let start = Isometry { pos: seam.nominal_root(s0) - rot * Vec3::Y * 0.08, rot };
         let p = start.pos;
-        let q0 = [(-p.z).atan2(p.x), -0.6, -0.6, 0.0, -1.0, 0.0];
+        let q0 = [libm::atan2f(-p.z, p.x), -0.6, -0.6, 0.0, -1.0, 0.0];
         let mut q = arm::ik(&start, q0, 300);
         for x in q.iter_mut() { *x = arm::wrap(*x + rng.range(-1.0, 1.0) * cfg.start_spread); }
         let arm = Arm::build(&mut world, &cfg.arm, Vec3::ZERO, q);
@@ -797,8 +797,8 @@ pub fn seam_obs(env: &SeamEnv) -> [f32; 22] {
     }
     let (q, qd) = (env.arm.angles(&env.world), env.arm.rates(&env.world));
     for j in 0..JOINTS {
-        o[4 + 2 * j] = q[j].sin();
-        o[5 + 2 * j] = q[j].cos();
+        o[4 + 2 * j] = libm::sinf(q[j]);
+        o[5 + 2 * j] = libm::cosf(q[j]);
         o[16 + j] = qd[j];
     }
     o

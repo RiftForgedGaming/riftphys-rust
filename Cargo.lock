@@ -2423,6 +2423,7 @@ name = "riftphys-aero"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "libm",
  "riftphys-core",
 ]
 
@@ -2653,6 +2654,7 @@ name = "riftphys-uriel"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "libm",
  "riftphys-articulation",
  "riftphys-collision",
  "riftphys-core",

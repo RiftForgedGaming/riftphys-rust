@@ -174,7 +174,7 @@ impl Biped {
     /// Joint angle (rad) about its axis.
     pub fn angle(&self, world: &World, j: usize) -> f32 {
         world.get_joint_relative_rot(self.joints[j].id)
-            .map(|q| { let q = if q.w < 0.0 { -q } else { q }; 2.0 * q.x.atan2(q.w) })
+            .map(|q| { let q = if q.w < 0.0 { -q } else { q }; 2.0 * libm::atan2f(q.x, q.w) })
             .unwrap_or(0.0)
     }
 
@@ -220,7 +220,7 @@ impl Biped {
     /// Torso pitch (rad, about x; positive leans the head toward -z) and its rate.
     pub fn torso_pitch(&self, world: &World) -> (f32, f32) {
         let up = world.get_body_pose(self.torso).rot * Vec3::Y;
-        (up.z.atan2(up.y) * -1.0, world.get_body_vel(self.torso).ang.x)
+        (libm::atan2f(up.z, up.y) * -1.0, world.get_body_vel(self.torso).ang.x)
     }
 
     pub fn is_fallen(&self, world: &World) -> bool {

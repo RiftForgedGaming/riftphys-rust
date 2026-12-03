@@ -39,9 +39,9 @@ impl ISA {
         // exponent ≈ g/(R*L) - 1
         let exp = (self.g / (self.r * self.l)) - 1.0;
 
-        // powf can drift across platforms; clamp + quantize the result.
+        // libm's powf, not the platform's: the same bits on every OS (P4).
         let base = a.max(0.0);
-        let rho = self.rho0 * base.powf(exp);
+        let rho = self.rho0 * libm::powf(base, exp);
 
         fin(rho.max(0.0))
     }

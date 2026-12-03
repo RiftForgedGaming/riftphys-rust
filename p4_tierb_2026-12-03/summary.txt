@@ -1,0 +1,21 @@
+== guard start 2026-12-03T11:31:11  cargo test -j 1 -p riftphys-world --test portable_math_guard -- --test-threads 1
+   pid 41060
+== guard exit 0 end 2026-12-03T11:31:13
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+== uriel_lib start 2026-12-03T11:31:13  cargo test -j 1 -p riftphys-uriel --no-fail-fast -- --test-threads 1
+   pid 152468
+== uriel_lib exit 0 end 2026-12-03T11:36:26
+test result: ok. 31 passed; 0 failed; 16 ignored; 0 measured; 0 filtered out; finished in 294.91s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+== seam_line start 2026-12-03T11:36:26  cargo run --release -j 1 -p riftphys-uriel --bin riftphys-uriel-seam -- --out "R:\BACKUP REPOS ETC\riftphys-libm-probe\p4_tierb_2026-12-03\seam_line.jsonl" --seam line
+   pid 76824
+== seam_line exit 0 end 2026-12-03T11:37:39
+### seam line windows sha256 c57b64a0bc2351592ad3c79c881193eb163ce8b30c6f4a60d160593803360299
+== seam_ring start 2026-12-03T11:37:39  cargo run --release -j 1 -p riftphys-uriel --bin riftphys-uriel-seam -- --out "R:\BACKUP REPOS ETC\riftphys-libm-probe\p4_tierb_2026-12-03\seam_ring.jsonl" --seam ring
+   pid 150696
+== seam_ring exit 0 end 2026-12-03T12:06:42
+### seam ring windows sha256 1e5deb91c3130a6ab964b0da0105b2a25c49c8ae300dc34c241e1e845f9b9ad2
+== windows done 2026-12-03T12:06:43

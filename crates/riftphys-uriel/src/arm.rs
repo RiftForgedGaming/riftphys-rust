@@ -116,7 +116,7 @@ pub fn rot_error(to: Quat, from: Quat) -> Vec3 {
     let v = Vec3::new(d.x, d.y, d.z);
     let s = v.length();
     if s < 1.0e-7 { return v * 2.0; }
-    v * (2.0 * s.atan2(d.w) / s)
+    v * (2.0 * libm::atan2f(s, d.w) / s)
 }
 
 /// Joint angles that put the TCP at `target` (relative to the base point), by damped least
@@ -314,7 +314,7 @@ impl Arm {
     /// Joint angle, wrapped to (-pi, pi].
     pub fn angle(&self, world: &World, j: usize) -> f32 {
         world.get_joint_relative_rot(self.joints[j].id)
-            .map(|q| { let q = if q.w < 0.0 { -q } else { q }; wrap(2.0 * q.x.atan2(q.w)) })
+            .map(|q| { let q = if q.w < 0.0 { -q } else { q }; wrap(2.0 * libm::atan2f(q.x, q.w)) })
             .unwrap_or(0.0)
     }
 
@@ -582,7 +582,7 @@ mod tests {
             arm.tick(&mut world, |w, a, dt| {
                 t += dt;
                 let g = a.gravity_torques(w);
-                std::array::from_fn(|j| g[j] + 0.2 * MAX_TORQUE[j] * (t * (1.0 + 0.7 * j as f32)).sin())
+                std::array::from_fn(|j| g[j] + 0.2 * MAX_TORQUE[j] * libm::sinf(t * (1.0 + 0.7 * j as f32)))
             });
             if tick + 1 == CONTROL_HZ { at_1s = hex(world.step_hash()); }
         }
@@ -792,7 +792,7 @@ mod tests {
 
     fn profile(t: f32, w: &World, a: &Arm) -> [f32; JOINTS] {
         let g = a.gravity_torques(w);
-        std::array::from_fn(|j| g[j] + 0.2 * MAX_TORQUE[j] * (t * (1.0 + 0.7 * j as f32)).sin())
+        std::array::from_fn(|j| g[j] + 0.2 * MAX_TORQUE[j] * libm::sinf(t * (1.0 + 0.7 * j as f32)))
     }
 
     /// The arm at its own iterations against 512, built from rest in `mode`, 1 s open loop.
