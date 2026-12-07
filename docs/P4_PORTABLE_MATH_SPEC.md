@@ -8,7 +8,7 @@
   - the cost bar's wording is clarified (§4.5);
   - the claim is scoped (§2 Tier C, §5);
   - the golden consumers are listed (§6).
-- **Earlier drafts:** r2 (2026-11-30) added the probe's parity rerun and Coralee's results to 4.4.
+- **Earlier drafts:** r2 (2026-11-30) added the probe's parity rerun and Trillilium1's results to 4.4.
 - **Where the code is:** master, merged from `probe/libm-p4` (3e1a039 and efd4abc). Not pushed.
 - **Approved to merge, 2026-12-03:** the Reviewer (Tier A and Tier B) and the Designer ("Yes, after Reviewer OK").
 
@@ -16,12 +16,14 @@
 
 ## 1. The evidence
 
+**Correction, 2026-12-03: there are 27 checkpoints, not 30.** The counts of 30 below include two header lines and the OVERALL line. "30 of 30 identical" means all 27 checkpoints and OVERALL match. "21 of 30 differ" means 20 of 27 checkpoints, and so OVERALL.
+
 All of it comes from `riftphys-detcheck` (commit 2913950): 30 checkpoints over the 200-box pile for 10,000 steps, W6's six scenes, the two joint probes and the 570 cube tosses. Release builds, one thread.
 
 | comparison | result |
 |---|---|
-| laptop Windows (MSVC) against Coralee's PC, the same exe | 30 of 30 identical |
-| laptop Linux (WSL, GNU) against Coralee's Linux, the same binary | 30 of 30 identical |
+| laptop Windows (MSVC) against Trillilium1, the same exe | 30 of 30 identical |
+| laptop Linux (WSL, GNU) against Trillilium1's Linux, the same binary | 30 of 30 identical |
 | Linux built with rustc 1.91.1 against Linux with 1.92.0 | 30 of 30 identical: the compiler isn't the cause |
 | **Windows against Linux, same CPU, same rustc 1.91.1** | **21 of 30 differ** |
 | the probe: Windows against Linux, with the step path on `libm` | **30 of 30 identical** (OVERALL ea6ccaaab6ee49bb) |
@@ -104,7 +106,7 @@ All of it comes from `riftphys-detcheck` (commit 2913950): 30 checkpoints over t
 
 ## 4. Acceptance (set before building)
 
-1. **Cross-OS:** `riftphys-detcheck` gives the same 30 checkpoints on laptop Windows (MSVC, static CRT) and laptop Linux (WSL, GNU, rustc 1.91.1). Coralee's PC gives the same on both systems, with the probe package already on her share.
+1. **Cross-OS:** `riftphys-detcheck` gives the same 30 checkpoints on laptop Windows (MSVC, static CRT) and laptop Linux (WSL, GNU, rustc 1.91.1). Trillilium1 gives the same on both systems, with the probe package already on its share.
 2. **No regressions:** the world, articulation and materials test suites and the workspace tests pass. Their gates are physical, not hashes. With Tier B, the URIEL library is 31 of 31.
 3. **Golden hashes recorded again:** each one gets its before and after value written into PARITY_SPEC and RIFTENGINE_BACKEND_SPEC.
    - The hashes: W6's six, `joint_bits`, `w6_jointed_bits`, the C1 grid/pyramid/pile, the seam JSONL SHA-256s, and the cube tosses.
@@ -117,7 +119,7 @@ All of it comes from `riftphys-detcheck` (commit 2913950): 30 checkpoints over t
    - **The probe's result (r2, 2026-11-30): met.** Outputs are in `riftphys-parity-data/cassie_results/libm_probe_2026-11-30/`.
      - **Cassie, frozen fit:** RiftPhys 43.65 against MuJoCo 84.73, difference −41.08 (SE 13.51, 95% [−68.09, −16.56]). No worse and better, and lower on 6 of 6. The mean is 0.02% from 43.66, so the frozen fit applies.
      - **Cubes:** the refit's parameters are bit-identical to 11-27's: k 20068.109375, d 2.975994348526001, mu_s 0.6926091313362122, mu_k 0.1851678341627121. Held out it scores 14.0% / 16.9° / 0.28; only the 7th significant digit moves (13.982372 against 13.982374). D2 against Drake holds. The frozen fit applies, and no refit is needed.
-     - **Coralee's PC on the probe:** Windows and Linux both give OVERALL ea6ccaaab6ee49bb, the same as the laptop on both systems: 30 of 30, four ways.
+     - **Trillilium1 on the probe:** Windows and Linux both give OVERALL ea6ccaaab6ee49bb, the same as the laptop on both systems: 30 of 30, four ways.
 5. **Cost:** the 200-box pile's step time on one thread is no more than 3% slower than before, as the median of 5 runs. libm is portable code, not the vendor's tuned library.
    - **The wording (r3):** clarified *after* the run from "within 3% of before", which read as two-sided (Reviewer L1). The result was favourable, so the change is harmless.
    - **Result (2026-12-02):** pre-P4 4.157 ms/step against P4 3.693 ms/step, about 11% faster. That's the median of three alternating A/B rounds on one pinned core.

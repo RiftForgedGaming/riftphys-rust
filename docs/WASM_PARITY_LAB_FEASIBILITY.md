@@ -74,7 +74,7 @@ The browser needs `riftphys-reality`'s library and the Base crates under it: cor
 The 28 lines are the 27 checkpoints plus OVERALL.
 
 **What it shows:**
-- **The same bits everywhere.** With the P4 libm swap and glam's SIMD path, the browser gives the same bits as laptop Windows, laptop Linux and both of Coralee's systems.
+- **The same bits everywhere.** With the P4 libm swap and glam's SIMD path, the browser gives the same bits as laptop Windows, laptop Linux and both of Trillilium1's systems.
 - **Two engines are covered:** V8 and SpiderMonkey.
 - **Speed:** about as fast as native on one thread (28.5 s).
 - **Not yet covered:** JavaScriptCore (Safari, which needs Apple hardware), ARM devices, and phones.
