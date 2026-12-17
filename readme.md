@@ -1,29 +1,54 @@
-# RiftPhys v2.0
+# RiftPhys
 
-**RiftPhys** is a high-performance, strictly deterministic 3D physics engine written in Rust, featuring a robust C/C++ Foreign Function Interface (FFI). It is designed from the ground up for authoritative server architectures and rollback networking.
+> **A new version is coming soon, as open source.** It adds a joint solver for long robot limbs and a robotics package, and it will be published as a new, clean repository. This repository stays up in the meantime. Until the new release, the code here remains under its current licence ([license_proprietary.md](license_proprietary.md)).
 
-Version 2.0 marks the transition from the experimental V1.0 (MIT) to a proprietary, production-ready architecture powering the RiftForged MMO ARPG.
+**RiftPhys** is a deterministic 3D rigid-body physics engine written in Rust, with a C/C++ interface. It was built for authoritative game servers and rollback networking, and it is also tested against real robots.
 
-## Key Features
+Most of the code was written by AI coding agents under one human designer's direction. Each change was checked by tests and by a separate reviewing agent.
 
-* **Strict Determinism:** Guaranteed cross-platform deterministic execution. Hashes computed at the end of every tick will match bit-for-bit across all clients and the server, enabling reliable client-side prediction and server reconciliation.
-* **O(1) Heightfield Terrain:** Highly optimized spatial grid lookups for heightfield terrain. V2.0 introduces robust local-to-world origin transformations, allowing for off-center map boundaries and infinite negative/positive axis traversal without OOB memory panics.
-* **Snapshot & Rollback:** Zero-allocation state saving and restoration. The engine can instantly capture the exact state of all rigid bodies, colliders, and kinematic controllers, and restore them for lag compensation and rollback.
-* **Kinematic Player Controllers:** Built-in player controllers with collision geometry (capsules), continuous collision detection, and slope-handling parameters, exposed directly to the FFI.
-* **Bulletproof FFI Boundary:** Strict ABI contract utilizing 1-based indexing to prevent zero-index null pointer errors, with explicit terrain sentinel handling.
+## What it does
 
+- **The same result every time.** Given the same inputs, a simulation steps to the same bits, on any thread count. A hash at the end of every tick lets a client and a server confirm they agree.
+- **Rigid bodies, contacts and joints.** Boxes, spheres, capsules, triangle meshes and heightfield terrain; hinges and other joints; friction and compliant (soft) contact.
+- **Snapshot and rollback.** Save the exact state of every body and restore it later, for lag compensation and rollback.
+- **Character controllers.** Capsule controllers with continuous collision detection and slope handling, exposed through the C interface.
+- **A C interface** for C and C++ hosts (see [docs/ffi_c_abi.md](docs/ffi_c_abi.md)).
 
-## Architecture Guidelines
+## What has been measured
 
-RiftPhys operates on a "build architecture before building code" philosophy. When interfacing with the engine via C/C++:
+All of these runs are reported in [docs/PARITY_SPEC.md](docs/PARITY_SPEC.md) and [docs/P4_PORTABLE_MATH_SPEC.md](docs/P4_PORTABLE_MATH_SPEC.md), with how they were run, and including the parts that failed.
 
-1. **Memory Ownership:** The Rust FFI owns the FFI memory. Host applications must handle structural layouts accurately. Never pass dangling pointers (e.g., stack-allocated `std::vector` data) into persistent functions like `rphys_world_set_heightfield`.
-2. **Zero-Initialization:** Always zero-initialize structs passed to the FFI (e.g., `RPhysStepParams params{};`). Uninitialized stack memory containing garbage data will instantly break determinism.
-3. **Deterministic Inputs:** Input forces and player intents must be applied at the exact same tick index on both the client and the authoritative server.
+**Windows and Linux agree to the bit.** The determinism check (`riftphys-detcheck`) runs a 200-box pile for 10,000 steps, six test scenes, two joint probes and 570 recorded cube tosses. All 27 of its checkpoints are identical on Windows (MSVC) and Linux (GNU), tested on two machines, in release builds. A WebAssembly build matches the same results in Node, Chromium, Edge and Firefox. This holds for the scenes the check covers, on x86-64; other platforms have not been tested.
 
-## Building and Linking (Windows/MSVC)
+**A real robot landing jumps.** Cassie is a two-legged robot. A public dataset from the DAIR Lab ([cassie_impact_dataset](https://github.com/DAIRLab/cassie_impact_dataset), BSD-3) records 22 of its jumps around the moment its feet hit the ground. Both RiftPhys and MuJoCo were fitted to the data and scored on jumps left out of each fit, at 240 steps a second:
 
-When integrating the RiftPhys static library (`riftphys.lib`) into a C++ Windows environment, you must link the underlying Rust dependencies. Add the following pragmas to your host application:
+| | RiftPhys | MuJoCo |
+|---|---|---|
+| Error on held-out jumps (lower is better) | **28.90** | 48.14 |
+
+RiftPhys was closer on 20 of the 22 jumps. As a final check, both fits were frozen and run on 6 jumps that neither had seen, where RiftPhys scored 43.66 against MuJoCo's 84.73. **Caveat:** six jumps is a small sample, so that last margin is uncertain (95% interval −68 to −17). The data is not included here; the code that replays and scores it is in `crates/riftphys-reality` and `tools/parity`.
+
+## Running the tests
+
+You need a current stable Rust toolchain.
+
+```sh
+cargo test --release -p riftphys-world
+cargo run --release -p riftphys-reality --bin riftphys-detcheck -- --out results.txt
+```
+
+Run the determinism check on two machines and compare the lines of `results.txt` below the header. They should be identical. Compare release builds only: one 240 Hz scene differs between debug and release on the same machine (an open issue).
+
+Three older contact tests in `w1_contact_test` (T5, T5b and T5c) currently fail. They are known and recorded in the parity spec.
+
+## Using it from C or C++
+
+1. **Memory:** the Rust side owns its memory. Don't pass pointers to temporary data (for example a stack-allocated `std::vector`) into functions that keep them, such as `rphys_world_set_heightfield`.
+2. **Zero-initialise structs** you pass in (for example `RPhysStepParams params{};`). Leftover stack data breaks determinism.
+3. **Apply inputs on the same tick** on the client and the server.
+4. **Indexing:** the interface uses 1-based handles, so 0 never refers to a valid object.
+
+When linking the static library (`riftphys.lib`) into a Windows (MSVC) program, also link the system libraries Rust needs:
 
 ```cpp
 #pragma comment(lib, "ws2_32.lib")
@@ -31,4 +56,10 @@ When integrating the RiftPhys static library (`riftphys.lib`) into a C++ Windows
 #pragma comment(lib, "bcrypt.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ntdll.lib")
+```
 
+## Coming in the new version
+
+- **A joint solver for long chains**, such as robot arms and legs, which solves a whole limb at once. It is off by default, so existing results do not change.
+- **Robotics**, tested in simulation: a robot-arm comparison with MuJoCo, and a small rover that drives itself to a goal past obstacles over hills, using its own sensors. It reached the goal on 94 of 100 courses it had never seen.
+- A clean repository and an open-source licence.
