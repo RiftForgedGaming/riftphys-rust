@@ -4,7 +4,7 @@
 
 **RiftPhys** is a deterministic 3D rigid-body physics engine written in Rust, with a C/C++ interface. It was built for authoritative game servers and rollback networking, and it is also tested against real robots.
 
-Most of the code was written by AI coding agents under one human designer's direction. Each change was checked by tests and by a separate reviewing agent.
+Written with Claude assistance.
 
 ## What it does
 
