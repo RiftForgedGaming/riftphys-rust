@@ -1,6 +1,6 @@
 # RiftPhys
 
-> **A new version is coming soon, as open source.** It adds a joint solver for long robot limbs and a robotics package, and it will be published as a new, clean repository. This repository stays up in the meantime. Until the new release, the code here remains under its current licence ([license_proprietary.md](license_proprietary.md)).
+> **The new version is out, as open source: [RiftForgedGaming/riftphys](https://github.com/RiftForgedGaming/riftphys).** It is under the Apache 2.0 licence, and adds a joint solver for long robot limbs and a robotics package. This repository stays up as it is, and the code here remains under its current licence ([license_proprietary.md](license_proprietary.md)).
 
 **RiftPhys** is a deterministic 3D rigid-body physics engine written in Rust, with a C/C++ interface. It was built for authoritative game servers and rollback networking, and it is also tested against real robots.
 
